@@ -13,5 +13,6 @@ Codex Sentinel 自有代码采用 MIT。下列许可各自有效，不能把第�
 | github.com/klauspost/compress v1.18.4 | zstd 解码 | BSD-3-Clause 等，保留上游完整许可 |
 | Go 运行时及标准库 | 编译及运行 | BSD-3-Clause；时区数据源自 IANA |
 | Zig 0.14.1 | 只在构建机作交叉编译工具；未在发布包内分发编译器 | MIT 及随附工具链各自许可 |
+| React 19 / Radix UI / Tailwind CSS / Lucide / Sonner / shadcn/ui | 管理台前端（`web/` 构建期打包为内联单文件 `internal/sentinel/index.html`，无外部请求） | MIT / ISC，见 `internal/sentinel/licenses/Frontend.txt` |
 
 全文：`internal/sentinel/licenses/`、`internal/fingerprint/data/LICENSE*` 和根目录 LICENSE。新版本替换参考数据前须重新核对许可和来源。

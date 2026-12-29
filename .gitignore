@@ -4,3 +4,4 @@ dist/
 *.sqlite*
 .codex-sentinel/
 node_modules/
+web/dist/

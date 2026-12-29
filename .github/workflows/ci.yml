@@ -20,12 +20,55 @@ env:
   CPA_HOST_REF: v8.1.40
 
 jobs:
-  test:
-    name: Test
+  web:
+    name: Web
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: make web-install
+
+      - name: Typecheck and build single-file console
+        run: |
+          pnpm --dir web typecheck
+          make web
+
+      - name: Upload embedded console
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-embed
+          path: |
+            internal/sentinel/index.html
+            internal/sentinel/licenses/Frontend.txt
+          if-no-files-found: error
+
+  test:
+    name: Test
+    needs: web
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download embedded console
+        uses: actions/download-artifact@v7
+        with:
+          name: web-embed
+          path: .
 
       - name: Setup Go
         uses: actions/setup-go@v7
@@ -55,6 +98,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      - name: Download embedded console
+        uses: actions/download-artifact@v7
+        with:
+          name: web-embed
+          path: .
 
       - name: Setup Go
         uses: actions/setup-go@v7
@@ -145,6 +194,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      - name: Download embedded console
+        uses: actions/download-artifact@v7
+        with:
+          name: web-embed
+          path: .
 
       - name: Setup Go
         uses: actions/setup-go@v7

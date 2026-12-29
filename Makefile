@@ -10,7 +10,7 @@
 # leaks newer glibc symbols; scripts/package-release.py rejects such a library.
 
 PLUGIN_ID ?= cpa-codex-sentinel
-VERSION ?= 0.1.3
+VERSION ?= 0.2.0
 GOOS ?= linux
 GOARCH ?= amd64
 PLUGIN_PKG ?= ./cmd/plugin
@@ -44,7 +44,15 @@ STAGE_DIR := $(BUILD_DIR)/stage/$(GOOS)_$(GOARCH)
 STAGED_LIBRARY := $(STAGE_DIR)/$(PLUGIN_ID).so
 CHECKSUMS_PATH ?= $(BUILD_DIR)/checksums.txt
 
-.PHONY: build package dist checksums test race vet tools clean
+.PHONY: web web-install build package dist checksums test race vet tools clean
+
+# Install frontend dependencies cleanly from lockfile.
+web-install:
+	pnpm --dir web install --frozen-lockfile
+
+# Build the React/Tailwind/shadcn management console into internal/sentinel/index.html.
+web:
+	pnpm --dir web build
 
 # Build the plugin for GOOS/GOARCH at $(LIBRARY).
 build:
@@ -80,7 +88,7 @@ package:
 		--outdir $(BUILD_DIR)
 
 # Every release asset for both supported Linux architectures plus checksums.txt.
-dist:
+dist: web
 	@$(MAKE) --no-print-directory package GOOS=linux GOARCH=amd64
 	@$(MAKE) --no-print-directory package GOOS=linux GOARCH=arm64
 	@$(MAKE) --no-print-directory checksums

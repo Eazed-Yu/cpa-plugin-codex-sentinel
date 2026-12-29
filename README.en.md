@@ -36,15 +36,16 @@ Notification channels use environment secrets, documented in [notifications](doc
 
 ### Build and test
 
-Linux, Go 1.26.6+, cgo, make, Python 3 for packaging/host tests, openssl for local TLS fixtures. The official host requires Go 1.26.10; use GOTOOLCHAIN=auto.
+Linux, Go 1.26.6+, Node.js 22+ & pnpm (when modifying the `web/` frontend), cgo, make, Python 3 for packaging/host tests, openssl for local TLS fixtures. The official host requires Go 1.26.10; use GOTOOLCHAIN=auto.
 
 ```sh
 make tools
+make web-install && make web
 export PATH="$HOME/.local/bin:$PATH"
 go test ./...
 go test -race ./...
 go vet ./...
-make dist VERSION=0.1.3
+make dist VERSION=0.2.0
 (cd dist && sha256sum -c checksums.txt)
 python3 scripts/host-smoke.py /path/to/CLIProxyAPI dist/cpa-codex-sentinel.so
 ```

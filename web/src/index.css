@@ -1,0 +1,239 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *, [data-theme="dark"] *));
+
+@theme inline {
+  --font-heading: var(--font-sans);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Oxygen",
+    "Ubuntu", "Cantarell", "Fira Sans", "Droid Sans", "Helvetica Neue",
+    sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono",
+    "Fira Code", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-surface-subtle: var(--surface-subtle);
+  --color-surface-raised: var(--surface-raised);
+  --color-field-bg: var(--field-bg);
+
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-success-soft: var(--success-soft);
+  --color-success-border: var(--success-border);
+
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-border: var(--warning-border);
+
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-border: var(--danger-border);
+
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-info-soft: var(--info-soft);
+  --color-info-border: var(--info-border);
+
+  --color-violet: var(--violet);
+  --color-violet-foreground: var(--violet-foreground);
+  --color-violet-soft: var(--violet-soft);
+  --color-violet-border: var(--violet-border);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.2);
+  --radius-2xl: calc(var(--radius) * 1.5);
+}
+
+/* CPAMC parchment light theme (default) */
+:root {
+  color-scheme: light;
+  --background: #efece5;
+  --foreground: #16161a;
+  --card: #fbfaf6;
+  --card-foreground: #16161a;
+  --popover: #fbfaf6;
+  --popover-foreground: #16161a;
+  --primary: #0e3f66;
+  --primary-foreground: #ffffff;
+  --secondary: #f5f3ee;
+  --secondary-foreground: #16161a;
+  --muted: #f5f3ee;
+  --muted-foreground: #4d4c52;
+  --accent: #e9e6de;
+  --accent-foreground: #0e3f66;
+  --destructive: #c43a2c;
+  --destructive-foreground: #ffffff;
+  --border: #e0dcd2;
+  --input: #cdc8bc;
+  --ring: #0e3f66;
+  --radius: 0.625rem;
+
+  --surface-subtle: #f5f3ee;
+  --surface-raised: #e9e6de;
+  --field-bg: #fbfaf6;
+
+  --success: #1b7d52;
+  --success-foreground: #165f3f;
+  --success-soft: rgba(27, 125, 82, 0.1);
+  --success-border: rgba(27, 125, 82, 0.32);
+
+  --warning: #b45309;
+  --warning-foreground: #8a4005;
+  --warning-soft: rgba(180, 83, 9, 0.1);
+  --warning-border: rgba(180, 83, 9, 0.32);
+
+  --danger: #c43a2c;
+  --danger-foreground: #9e2e22;
+  --danger-soft: rgba(196, 58, 44, 0.1);
+  --danger-border: rgba(196, 58, 44, 0.32);
+
+  --info: #0e3f66;
+  --info-foreground: #0e3f66;
+  --info-soft: rgba(14, 63, 102, 0.09);
+  --info-border: rgba(14, 63, 102, 0.28);
+
+  --violet: #6b46c1;
+  --violet-foreground: #5b3aa8;
+  --violet-soft: rgba(107, 70, 193, 0.1);
+  --violet-border: rgba(107, 70, 193, 0.28);
+}
+
+/* CPAMC pure white theme */
+:root[data-theme="white"] {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #16161a;
+  --card: #ffffff;
+  --card-foreground: #16161a;
+  --popover: #ffffff;
+  --popover-foreground: #16161a;
+  --primary: #0e3f66;
+  --primary-foreground: #ffffff;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #16161a;
+  --muted: #f5f5f5;
+  --muted-foreground: #4d4c52;
+  --accent: #efefef;
+  --accent-foreground: #0e3f66;
+  --destructive: #c43a2c;
+  --destructive-foreground: #ffffff;
+  --border: #e6e6e6;
+  --input: #d9d9d9;
+  --ring: #0e3f66;
+
+  --surface-subtle: #f5f5f5;
+  --surface-raised: #efefef;
+  --field-bg: #ffffff;
+
+  --success-soft: rgba(27, 125, 82, 0.08);
+  --success-border: rgba(27, 125, 82, 0.3);
+  --warning-soft: rgba(180, 83, 9, 0.08);
+  --warning-border: rgba(180, 83, 9, 0.3);
+  --danger-soft: rgba(196, 58, 44, 0.08);
+  --danger-border: rgba(196, 58, 44, 0.3);
+  --info-soft: rgba(14, 63, 102, 0.08);
+}
+
+/* CPAMC dark theme */
+:root[data-theme="dark"],
+.dark {
+  color-scheme: dark;
+  --background: #151412;
+  --foreground: #eeeef2;
+  --card: #16171b;
+  --card-foreground: #eeeef2;
+  --popover: #16171b;
+  --popover-foreground: #eeeef2;
+  --primary: #1d5f8f;
+  --primary-foreground: #f1f7fc;
+  --secondary: #1f2025;
+  --secondary-foreground: #eeeef2;
+  --muted: #1f2025;
+  --muted-foreground: #adaeb8;
+  --accent: #26272e;
+  --accent-foreground: #8cc6ec;
+  --destructive: #c85443;
+  --destructive-foreground: #ffffff;
+  --border: #2a2b32;
+  --input: #383a44;
+  --ring: #5fa8de;
+
+  --surface-subtle: #1f2025;
+  --surface-raised: #26272e;
+  --field-bg: #121317;
+
+  --success: #3fb67f;
+  --success-foreground: #73d0a4;
+  --success-soft: rgba(63, 182, 127, 0.14);
+  --success-border: rgba(63, 182, 127, 0.4);
+
+  --warning: #eda93a;
+  --warning-foreground: #f4c473;
+  --warning-soft: rgba(237, 169, 58, 0.14);
+  --warning-border: rgba(237, 169, 58, 0.4);
+
+  --danger: #ee6a58;
+  --danger-foreground: #f59a8c;
+  --danger-soft: rgba(238, 106, 88, 0.15);
+  --danger-border: rgba(238, 106, 88, 0.42);
+
+  --info: #5fa8de;
+  --info-foreground: #8cc6ec;
+  --info-soft: rgba(95, 168, 222, 0.14);
+  --info-border: rgba(95, 168, 222, 0.34);
+
+  --violet: #c0a8f2;
+  --violet-foreground: #cbb8f6;
+  --violet-soft: rgba(160, 130, 236, 0.16);
+  --violet-border: rgba(160, 130, 236, 0.34);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply overflow-x-clip bg-background font-sans antialiased;
+  }
+  body {
+    @apply min-h-dvh bg-background text-sm text-foreground;
+  }
+  code,
+  pre,
+  .font-mono {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

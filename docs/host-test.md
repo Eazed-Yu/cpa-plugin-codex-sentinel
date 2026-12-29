@@ -25,19 +25,6 @@ SENTINEL_TEST_SCHEDULER=/tmp/sentinel-test-scheduler.so python3 scripts/host-smo
 
 The test also saves an enabled schedule and restarts CPA. No UI call launches the new run. A local mock verifies the exact file and the test checks that exactly one scheduled result was persisted.
 
-## Optional CPAMC browser regression
-
-Build an unmodified CPAMC checkout at 98adea3 with Bun. Install playwright-core in a separate test directory and supply a compatible Chromium. The following uses a disposable test host with the plugin loaded, no live credentials and an isolated browser context. The official management.html is fulfilled locally by the test; every plugin resource and management request goes to the actual running host. The script does not issue model requests.
-
-```sh
-(cd "$CPAMC_SRC" && bun install --frozen-lockfile && bun run build)
-npm install --prefix /tmp/sentinel-ui-check playwright-core
-# Export SENTINEL_TEST_KEY and CHROME_BIN in the isolated test environment.
-NODE_PATH=/tmp/sentinel-ui-check/node_modules node scripts/ui-smoke.cjs "$CPAMC_SRC/dist/index.html" http://127.0.0.1:8317 /tmp/sentinel-screenshots
-```
-
-The browser logs in through CPAMC's normal form, clicks the plugin menu, checks tab order, switches all three parent themes, reads the embedded licenses, switches to English and checks the five pages at a 390 px mobile viewport.
-
 ## Isolation
 
 Everything lives in one `tempfile.mkdtemp("cpa-sentinel-smoke-")` workspace:
