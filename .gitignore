@@ -1,0 +1,6 @@
+dist/
+*.so
+*.db*
+*.sqlite*
+.codex-sentinel/
+node_modules/

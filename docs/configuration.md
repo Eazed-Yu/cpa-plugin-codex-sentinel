@@ -1,0 +1,59 @@
+# 配置与运行行为
+
+设置与计划通过 CPAMC 修改，保存在私有 SQLite 中。保存设置立即生效；进行中的任务使用原快照，结束时若配置或参考库变化，则该批次标记 config_changed，不计票。除宿主插件开关和进程环境变量外，不必编辑 YAML。JSON 字段见 [管理协议](ui-api.md)。
+
+## 检测
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| test.mode | adaptive | audio_only、fingerprint_only、adaptive、full |
+| test.model / test.audio_model | gpt-6.3-astra | 指纹与音频模型可不同。模型名称应与 CPA 实际可用名称一致。默认值仅为可编辑的起点。 |
+| test.audio_count | 1 | 1–10 次随机蜂鸣，明确不支持时停止重复。 |
+| test.rounds | 3 | 1–12 轮，每轮恰好 3 个挑战。多轮按轮独立评分；仅首位一致时才可能形成有效确认。 |
+| audio_models | [gpt-6.3-astra] | 期望具备音频能力的精确模型名。空列表表示没有音频基线；不在表内时不发音频请求。 |
+| aliases | {} | 请求模型名称到参考库 ID 的映射。例如私有别名映射到实际发布版本；不改写宿主请求。 |
+| period | 12 | 连续音频初筛正常后第 N 次做指纹复核；0 关闭。不是巡检间隔。可疑、降级、恢复或接管中账号会额外复核。 |
+| online | false | 每日检查官方参考库；可在概览手动更新。离线顺序：可用缓存、用户文件对、内嵌。 |
+
+音频仅用于能力筛查。正确、偏差、未听到、不支持、白名单外、请求失败、无法判定分别对应 correct、partial、unheard、unsupported、not_expected、error、unknown。样本保留长短音答案或数字摘要，避免保存上游任意文本。实际返回模型只来自上游 response.completed；字段缺失留空，绝不使用请求名冒充返回值。
+
+## 运行控制
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| concurrency | 2 | 全局并发账号 1–32；每账号串行；手动与计划共用锁。 |
+| timeout | 120 | 每个模型请求的超时秒数，1–900。 |
+| budget | 0 | 全部任务共享的 UTC 日模型调用上限；0 不限。请求发出前持久预扣；CPA 内部重试不单独可见。 |
+| skip_disabled / skip_cooling | true / true | 跳过原生不可用、冷却或停用范围内的账号。关闭不代表绕过 CPA 的可用性判断。 |
+| on_start | false | 启动后执行一次已启用计划。未建立或未启用计划时不发请求。 |
+| retention | 90 | 保留 1–3650 天检测记录，每小时清除过期任务和样本。操作审计、所有权与当前健康不随历史清理而删除。 |
+
+**计划**：name 为计划名，enabled 为开关。include/exclude 为账号稳定 ID 列表；包含为空选全，排除优先；subscription 精确过滤，空值不限。每个计划有独立的 test。interval 正常间隔默认 120 分钟；retest 对 suspect、degraded、recovering 默认 60 分钟。daily 指定 HH:MM 时替代正常间隔，zone 为 IANA 时区，默认 UTC。jitter 默认 10%，在到期时间后随机延后 0–10% 的等待间隔，不提前触发。missed=skip 跳过迟到超过 60 秒的执行；once 补一轮，不追赶全部积压。next、last_success 由后台维护。立即执行即使在未启用计划上也会记入计划策略。运行中先取消再编辑。已有运行计划或重复账号不会并行启动。重启后中断任务保留为 interrupted；从持久计划恢复，避免无条件重发。
+
+## 策略与保护
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| action | record | record 只记录；alert 记录并通知；auto 允许降权和恢复。 |
+| policy_model | gpt-6.3-astra | 只有此目标模型的有效证据可投票。检查其他模型只保留结果。 |
+| priority | -100 | 异常目标；当前值已等于或低于目标时不写。与 plugins.configs 下的加载顺序 priority 无关。 |
+| threshold / min_samples | 0.8 / 3 | 参考库首位最低相对概率、最少有效回答数。少于一组或任何采样无效时不计票。 |
+| bad_count / good_count | 2 / 2 | 连续独立任务异常确认次数和恢复次数。 |
+| gap | 5 | 两次确认的最小时间间隔（分钟）。 |
+| allow_audio / allow_version | false / false | 分别允许独立音频证据、明确日期版本漂移用于策略。默认独立音频通过也不会自动恢复。 |
+| allow_manual | false | 开启后手动检测仍须逐次勾选参与；重试仅记录。 |
+| max_percent | 50 | 最多自动降权百分比，向下取整；单账号默认不会被降权。 |
+| exclude | [] | 这些账号不做自动写入。与计划排除不同，不阻止检测。 |
+| paused | false | 暂停自动写入，不暂停计划、只读检测或人工恢复。 |
+| webhook / bark / telegram | false | 逐通道启用。测试消息不影响正常去重。 |
+| cooldown | 60 | 同账号、事件、通道成功发送后的冷却分钟。失败持久重试。 |
+
+账号状态 unknown / healthy / suspect / degraded / recovering，与最后结果和最后有效结论分别保存。模型级 matched、version_drift、family_mismatch、model_mismatch、audio_unsupported、audio_mismatch、inconclusive、unknown_model、routing_mismatch、error 都是**检测结论**，不是路由指令。跨族与同族区分依据模型名归一化，含歧义的别名需由用户映射。日期请求得到未注明日期的预测不能证明版本。无效检测不会推进或清空异常/恢复确认计数。
+
+路由状态 unmanaged / demoted / recovery_pending / restored / manual_override / conflict 独立维护。写前记录原值、原字段是否存在、文件身份摘要和目标值；写入只提交 name 与 priority。人工覆盖后不再自动改回，释放接管不会恢复原值。「恢复全部」同时开启 paused；处理完冲突后需手动解除暂停。待核对意图每五分钟和重启时复查，不自动重放。**同批至少 2 个异常且占可投票账号的一半及以上**，或库摘要发生变化，进入保护暂停；核对证据后方可从概览确认。保护与 paused 是两个独立开关。
+
+## 仅进程环境可配置的部署信息
+
+- CODEX_SENTINEL_DIR：数据目录，缺省为 CPA 工作目录下 .codex-sentinel。只允许该服务用户访问。
+- CODEX_SENTINEL_MANAGEMENT_URL：仅本机回环 IP 的 CPA 地址，如 http://127.0.0.1:8317，不含 /v8/management；CODEX_SENTINEL_MANAGEMENT_KEY：相应的明文管理密钥。仅自动调整与恢复需要。不跟随重定向，不保存于数据库或页面配置。
+- CODEX_SENTINEL_WEBHOOK：完整 URL；CODEX_SENTINEL_BARK：完整推送地址或设备密钥；CODEX_SENTINEL_TELEGRAM_TOKEN 和 CODEX_SENTINEL_TELEGRAM_CHAT：机器人及目标会话。详见 [告警](notifications.md)。不要把这些值写到仓库或检测配置。修改环境变量须重启 CPA。

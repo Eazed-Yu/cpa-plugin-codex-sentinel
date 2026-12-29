@@ -1,0 +1,50 @@
+# Codex Sentinel
+
+[简体中文](README.md) · [MIT](LICENSE) · [Limitations](docs/limitations.md) · [Host test](docs/host-test.md)
+
+A native Linux c-shared plugin for CLIProxyAPI **v8.1.40**. It adds **Codex 智能巡检** to the official management center. The embedded page supports English and Chinese. Inspect Codex files individually or in batches, schedule checks, compare historical model evidence, send alerts, and optionally lower and restore native credential priority. No external worker, JS runtime, Python service or database server is required.
+
+### Install
+
+[Latest release and checksums](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/latest) · [Build status](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
+
+Verify the platform ZIP against checksums.txt. Extract `cpa-codex-sentinel.so` to a trusted plugin directory. Merge this into CPA's v8 config; keep your management credentials, existing plugins and routing untouched.
+
+```yaml
+config-version: 8
+plugins:
+  enabled: true
+  dir: /opt/cliproxy/plugins
+  configs:
+    cpa-codex-sentinel:
+      enabled: true
+```
+
+Set `CODEX_SENTINEL_DIR=/var/lib/codex-sentinel` in the CPA process environment and give the service user read/write access to this private directory. Restart CPA and open the menu. For Docker, mount the plugin directory read-only and a separate writable volume at the data directory. Use a single instance per database. See [deployment](docs/deployment.md).
+
+Use same-origin CPAMC. If CPAMC has not remembered the management key, enter it in the iframe for this session. Management requests require host authentication and v8 instance identity headers. The public page is static and contains no credentials.
+
+### Safe rollout
+
+Start with one account and **Record only**. No schedules, notifications, network bank updates or automatic writes are enabled by default. Checks spend real quota. Review the model names and audio capability whitelist in Settings. Quick fingerprinting uses three requests, standard nine, with 11 possible languages. Adaptive mode starts with audio, falls back to fingerprints for unsupported or anomalous audio and rechecks periodically. The distribution is **relative to the reference bank, not a probability of identity or degradation**. Invalid samples, ambiguous routing, cancellation and quota errors never confirm a demotion.
+
+Automatic adjustment requires an explicit policy, a matching policy model and confirmation thresholds. Also set `CODEX_SENTINEL_MANAGEMENT_URL=http://127.0.0.1:8317` (the actual loopback CPA origin without an API suffix) and `CODEX_SENTINEL_MANAGEMENT_KEY`. The authenticated v8 fields API patches priority only. No full credential writes, scheduler registration, disabled writes or changes to business affinity. A missing original priority may be restored as JSON null, which has the same runtime default on the tested host. The host does not support compare-and-swap; avoid concurrent edits. Run **Restore all** and review conflicts before uninstalling. Remove the configuration and shared object after stopping CPA. Retain the database until recovery is verified.
+
+Notification channels use environment secrets, documented in [notifications](docs/notifications.md). [Configuration](docs/configuration.md) · [API](docs/ui-api.md) · [ABI](docs/abi.md) · [Third-party notices](docs/third-party.md).
+
+### Build and test
+
+Linux, Go 1.26.6+, cgo, make, Python 3 for packaging/host tests, openssl for local TLS fixtures. The official host requires Go 1.26.10; use GOTOOLCHAIN=auto.
+
+```sh
+make tools
+export PATH="$HOME/.local/bin:$PATH"
+go test ./...
+go test -race ./...
+go vet ./...
+make dist VERSION=0.1.0
+(cd dist && sha256sum -c checksums.txt)
+python3 scripts/host-smoke.py /path/to/CLIProxyAPI dist/cpa-codex-sentinel.so
+```
+
+The release workflow builds Linux amd64 and arm64 glibc archives. Tagged releases use the official store layout. The repository does not include a preconfigured GitHub owner or auto-enroll in the plugin store.

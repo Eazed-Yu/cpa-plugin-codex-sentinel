@@ -1,0 +1,61 @@
+# Codex Sentinel · Codex 智能巡检
+
+[English](README.en.md) · [安装与卸载](docs/deployment.md) · [配置说明](docs/configuration.md) · [兼容性](docs/compatibility.md) · [验收记录](docs/verification.md) · [复验](docs/host-test.md) · [MIT](LICENSE)
+
+给 **CLIProxyAPI v8.1.40** 的 Linux 原生插件。安装后从官方 CPAMC 左侧 **插件 → Codex 智能巡检** 进入。指定一个或多个 Codex 认证文件，执行随机蜂鸣音频检测或 Dubias 多语言数字指纹检测。计划在 CPA 进程内运行，不依赖浏览器、外部数据库、Python、Node.js 或 cron。
+
+**默认只记录，不创建巡检计划，不调整 priority，不发送通知，不联网更新参考库。** 主动检测会消耗所选账号的真实额度，也会经过 CPA 的原生可用性判断和失败处理。先对少量账号做手动测试，再设置预算和计划。
+
+[官方面板实测：纯白](docs/screenshots/overview-white.png) · [浅色](docs/screenshots/overview-light.png) · [深色](docs/screenshots/overview-dark.png) · [手动检测](docs/screenshots/manual.png) · [设置](docs/screenshots/settings.png)。截图使用本地合成账号，非真实上游检测结论。
+
+## 快速开始
+
+[下载最新发布包及校验和](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/latest) · [构建状态](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
+
+1. 选择对应平台的 `cpa-codex-sentinel_0.1.0_linux_amd64.zip` 或 `..._arm64.zip`。校验 `checksums.txt`，把 ZIP 根目录内的 **cpa-codex-sentinel.so** 解压到 CPA 的插件目录。不要放入认证目录，勿更名。
+2. 合并配置，保留现有管理鉴权、插件和路由设置。示例：
+
+```yaml
+config-version: 8
+plugins:
+  enabled: true
+  dir: /opt/cliproxy/plugins
+  configs:
+    cpa-codex-sentinel:
+      enabled: true
+```
+
+3. 给 CPA 设置 `CODEX_SENTINEL_DIR=/var/lib/codex-sentinel`，保证运行账号可写，然后重启。插件加载与 SQLite 初始化失败时查 CPA 日志。使用与 CPA 同源的 CPAMC；如果没有保存管理密码，插件页会要求输入一次，不另存密钥。
+4. 在「设置」核对检测模型、音频白名单和账号策略模型；在「手动检测」选中一个账号，尝试快速指纹。打开历史详情检查实际模型、有效样本、候选和理由。新建计划后须明确启用。
+
+## 检测与动作
+
+| 模式 | 行为 |
+|---|---|
+| `adaptive`（默认） | 白名单内先测音频；通过通常结束，异常或不适用则做指纹。累计通过 12 次初筛后强制复核；可关闭。需要确认或恢复时优先复核。 |
+| `audio_only` | 随机生成单声道 WAV；区分正确、偏差、未听到、上游不支持、白名单外、请求错误和无法判定。 |
+| `fingerprint_only` | 每轮 3 个数字挑战，快速 1 轮、标准 3 轮、自定义 1–12 轮。 |
+| `full` | 音频与指纹均测，记录各自证据。身份冲突、取消、预算耗尽可提前中止。 |
+
+标准指纹最多 9 次模型调用，默认完整检测最多 10 次。宿主内部重试另计。多轮第一候选不一致、样本无效、分数不足、模型库外、路由不符、限流、超时、配置变化均不推进健康确认。**相对概率仅描述参考库内候选的相对匹配度，不是模型真实身份或降智概率。** 算法、离线库与固定对照样本见 [指纹文档](docs/fingerprint.md)。
+
+「仅记录」「仅告警」「自动降权及恢复」相互独立。手动操作默认不计入确认，需同时开启全局允许和本次参与。只有指定策略模型的有效证据可影响账号。自动调整另外需要显式启用、配置本机管理 API 环境变量、满足连续确认与保护阈值。详情见 [配置和安全边界](docs/configuration.md)。
+
+不注册 Scheduler、不拦截业务、不改亲和性、不禁用或删除账号。仅通过原生认证文件 priority 与其他调度策略协作。低优先级是后备而非硬隔离；已存在会话由 CPA 管理。没有跨插件数据依赖。卸载前务必先执行「恢复全部」并核对冲突。
+
+## 构建和验证
+
+Linux、Go ≥ 1.26.6、make、cgo、Python 3（仅打包/宿主测试）、openssl（仅宿主测试）。发行包使用 Zig 0.14.1 的 glibc 交叉工具链。
+
+```sh
+make tools
+export PATH="$HOME/.local/bin:$PATH"
+go test ./... && go test -race ./... && go vet ./...
+make dist VERSION=0.1.0
+(cd dist && sha256sum -c checksums.txt)
+python3 scripts/host-smoke.py /path/to/CLIProxyAPI dist/cpa-codex-sentinel.so
+```
+
+GitHub Actions 在主分支与 PR 检查代码和 Linux 发布包；推送 `vX.Y.Z` 标签会在验证完成后发布两份 ZIP 与校验和。不自动向官方插件商店提交。仓库名称为 `cpa-plugin-codex-sentinel`，插件 ID 为 `cpa-codex-sentinel`。
+
+[体系结构](docs/architecture.md) · [ABI](docs/abi.md) · [决策](docs/decisions.md) · [告警](docs/notifications.md) · [管理协议](docs/ui-api.md) · [已知限制](docs/limitations.md) · [许可证与来源](docs/third-party.md)
