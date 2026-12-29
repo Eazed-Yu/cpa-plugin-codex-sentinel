@@ -1,5 +1,5 @@
 import { cn } from "cn"
-import { ChevronRightIcon, SearchIcon, UsersIcon } from "lucide-react"
+import { ChevronRightIcon, PlayIcon, RotateCcwIcon, SearchIcon, UsersIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -18,22 +18,92 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { HelpTip } from "@/components/sentinel/HelpTip"
-import { EnumBadge, ResultValueBadge, ToneBadge } from "@/components/sentinel/StatusBadge"
+import { HelpTip, TipWrapper } from "@/components/sentinel/HelpTip"
+import {
+  EnumBadge,
+  PriorityChip,
+  ResultValueBadge,
+  ToneBadge,
+  type HoverDetailRow,
+} from "@/components/sentinel/StatusBadge"
 import { useSentinel } from "@/context/sentinel-context"
-import { accountNameText, isAccountOwned } from "@/lib/format"
+import { accountNameText, fmtTime, isAccountOwned } from "@/lib/format"
+import { fmtMsg } from "@/lib/i18n"
 import type { Account } from "@/types/api"
 
-export function AccountStatusBadges({ account }: { account: Account }) {
-  const { t } = useSentinel()
+export function AccountStatusBadges({
+  account,
+  interactive = true,
+}: {
+  account: Account
+  interactive?: boolean
+}) {
+  const { lang, msg, openHistoryWith } = useSentinel()
+
+  const healthDetails: HoverDetailRow[] = []
+  if (account.bad > 0) {
+    healthDetails.push({
+      label: msg.accounts.drawer.streak,
+      value: fmtMsg(msg.accounts.streakBad, { n: account.bad }),
+    })
+  } else if (account.good > 0) {
+    healthDetails.push({
+      label: msg.accounts.drawer.streak,
+      value: fmtMsg(msg.accounts.streakGood, { n: account.good }),
+    })
+  }
+  if (account.first_bad > 0) {
+    healthDetails.push({
+      label: msg.accounts.drawer.firstBad,
+      value: fmtTime(lang, account.first_bad),
+    })
+  }
+
+  const routeDetails: HoverDetailRow[] = []
+  if (account.original !== null) {
+    routeDetails.push({
+      label: msg.accounts.drawer.priority,
+      value: `${account.original} → ${account.priority}`,
+    })
+  }
+  if (account.changed > 0) {
+    routeDetails.push({
+      label: msg.accounts.drawer.changed,
+      value: fmtTime(lang, account.changed),
+    })
+  }
+
+  const jumpHistory = interactive
+    ? () => openHistoryWith({ account: account.id })
+    : undefined
+  const jumpHint = interactive ? msg.app.actions.clickToHistory : undefined
+
   return (
     <div className="flex flex-wrap items-center gap-1">
-      <EnumBadge kind="health" value={account.health || "unknown"} />
+      <EnumBadge
+        kind="health"
+        value={account.health || "unknown"}
+        dot
+        detailRows={healthDetails}
+        actionHint={jumpHint}
+        onClick={jumpHistory}
+      />
       {account.route && account.route !== "unmanaged" && (
-        <EnumBadge kind="route" value={account.route} />
+        <EnumBadge
+          kind="route"
+          value={account.route}
+          dot
+          detailRows={routeDetails}
+          actionHint={jumpHint}
+          onClick={jumpHistory}
+        />
       )}
-      {account.disabled && <ToneBadge text={t("已停用", "Disabled")} />}
-      {account.cooling && <ToneBadge text={t("冷却中", "Cooling")} />}
+      {account.disabled && (
+        <ToneBadge text={msg.labels.flags.disabled} tone="neutral" />
+      )}
+      {account.cooling && (
+        <ToneBadge text={msg.labels.flags.cooling} tone="warning" />
+      )}
     </div>
   )
 }
@@ -53,8 +123,15 @@ export function AccountTable({
   selectedIds,
   onToggleSelect,
 }: AccountTableProps) {
-  const { canPatch, busy, openAccountDrawer, restoreAccount, runTest, t } =
-    useSentinel()
+  const {
+    msg,
+    canPatch,
+    busy,
+    openAccountDrawer,
+    openHistoryWith,
+    restoreAccount,
+    runTest,
+  } = useSentinel()
 
   if (!totalAccounts) {
     return (
@@ -63,13 +140,8 @@ export function AccountTable({
           <EmptyMedia variant="icon">
             <UsersIcon />
           </EmptyMedia>
-          <EmptyTitle>{t("还没有 Codex 账号", "No Codex accounts yet")}</EmptyTitle>
-          <EmptyDescription>
-            {t(
-              "在 CPA 添加认证文件后会自动出现。",
-              "They appear once you add auth files in CPA."
-            )}
-          </EmptyDescription>
+          <EmptyTitle>{msg.accounts.emptyTitle}</EmptyTitle>
+          <EmptyDescription>{msg.accounts.emptyDesc}</EmptyDescription>
         </EmptyHeader>
       </Empty>
     )
@@ -82,7 +154,7 @@ export function AccountTable({
           <EmptyMedia variant="icon">
             <SearchIcon />
           </EmptyMedia>
-          <EmptyTitle>{t("没有匹配的账号", "No matching accounts")}</EmptyTitle>
+          <EmptyTitle>{msg.accounts.noMatch}</EmptyTitle>
         </EmptyHeader>
       </Empty>
     )
@@ -91,7 +163,7 @@ export function AccountTable({
   const isManual = mode === "manual"
 
   return (
-    <div className="border-t border-border">
+    <div>
       {/* Desktop table */}
       <div className="hidden md:block">
         <Table>
@@ -99,33 +171,23 @@ export function AccountTable({
             <TableRow className="hover:bg-transparent">
               {isManual && <TableHead className="w-10 pl-4" />}
               <TableHead className={cn(!isManual && "pl-4")}>
-                {t("账号", "Account")}
+                {msg.accounts.colAccount}
               </TableHead>
-              <TableHead>{t("状态", "Status")}</TableHead>
+              <TableHead>{msg.accounts.colStatus}</TableHead>
               <TableHead>
                 <span className="inline-flex items-center gap-1.5">
-                  <span>{t("最近结果", "Latest result")}</span>
-                  <HelpTip
-                    text={t(
-                      "只表示像不像目标模型，不能证明真实身份。",
-                      "Shows similarity to the target model, not proof of identity."
-                    )}
-                  />
+                  <span>{msg.accounts.colResult}</span>
+                  <HelpTip text={msg.tips.latestResultNotProof} />
                 </span>
               </TableHead>
               <TableHead>
                 <span className="inline-flex items-center gap-1.5">
-                  <span>{t("优先级", "Priority")}</span>
-                  <HelpTip
-                    text={t(
-                      "CPA 先用数字大的账号。",
-                      "CPA uses higher numbers first."
-                    )}
-                  />
+                  <span>{msg.accounts.colPriority}</span>
+                  <HelpTip text={msg.tips.priorityHigherFirst} />
                 </span>
               </TableHead>
               <TableHead className="pr-4 text-right">
-                <span className="sr-only">{t("操作", "Actions")}</span>
+                <span className="sr-only">{msg.app.actions.details}</span>
               </TableHead>
             </TableRow>
           </TableHeader>
@@ -133,85 +195,92 @@ export function AccountTable({
             {accounts.map((account) => {
               const selected = Boolean(isManual && selectedIds?.has(account.id))
               const name = accountNameText(account)
-              const prioChanged =
-                account.original !== null &&
-                Number(account.original) !== Number(account.priority)
 
               return (
                 <TableRow
                   key={account.id}
                   data-state={selected ? "selected" : undefined}
-                  className={cn(selected && "bg-info-soft hover:bg-info-soft")}
+                  className={cn(selected && "bg-info-soft/70 hover:bg-info-soft")}
                 >
                   {isManual && (
                     <TableCell className="w-10 pl-4">
                       <Checkbox
                         checked={selected}
-                        aria-label={t("选择 ", "Select ") + name}
+                        aria-label={name}
                         onCheckedChange={(checked) =>
                           onToggleSelect?.(account.id, checked === true)
                         }
                       />
                     </TableCell>
                   )}
-                  <TableCell className={cn("max-w-64 whitespace-normal", !isManual && "pl-4")}>
-                    <button
-                      type="button"
-                      className="text-left text-[13px] font-semibold break-all text-foreground transition-colors hover:text-info-foreground hover:underline"
-                      onClick={() => openAccountDrawer(account.id)}
-                    >
-                      {name}
-                    </button>
-                    {account.subscription && (
-                      <div className="text-xs text-muted-foreground">
-                        {account.subscription}
-                      </div>
-                    )}
+                  <TableCell
+                    className={cn("max-w-64 whitespace-normal", !isManual && "pl-4")}
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        className="text-left text-[13px] font-semibold break-all text-foreground transition-colors hover:text-info-foreground hover:underline"
+                        onClick={() => openAccountDrawer(account.id)}
+                      >
+                        {name}
+                      </button>
+                      {account.subscription && (
+                        <ToneBadge
+                          text={account.subscription}
+                          tone="neutral"
+                          className="h-4 px-1.5 text-[10px]"
+                        />
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell className="whitespace-normal">
                     <AccountStatusBadges account={account} />
                   </TableCell>
                   <TableCell>
-                    <ResultValueBadge value={account.last_result} />
+                    <ResultValueBadge
+                      value={account.last_result}
+                      onClick={() => openHistoryWith({ account: account.id })}
+                    />
                   </TableCell>
                   <TableCell>
-                    <div className="flex flex-col">
-                      <span className="font-mono font-semibold">{account.priority}</span>
-                      {prioChanged && (
-                        <span className="text-[11px] text-muted-foreground">
-                          {t("原来是 ", "was ")}
-                          {account.original}
-                        </span>
-                      )}
-                    </div>
+                    <PriorityChip
+                      priority={account.priority}
+                      original={account.original}
+                    />
                   </TableCell>
                   <TableCell className="pr-4 text-right">
                     <div className="flex items-center justify-end gap-1">
                       {isManual ? (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={Boolean(busy.run)}
-                          onClick={() => void runTest([account.id])}
-                        >
-                          {t("检测", "Check")}
-                        </Button>
+                        <TipWrapper text={msg.accounts.check}>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={Boolean(busy.run)}
+                            onClick={() => void runTest([account.id])}
+                          >
+                            <PlayIcon data-icon="inline-start" />
+                            {msg.accounts.check}
+                          </Button>
+                        </TipWrapper>
                       ) : (
                         isAccountOwned(account) && (
                           <Button
                             size="xs"
                             variant="outline"
-                            disabled={!canPatch || Boolean(busy[`restore:${account.id}`])}
+                            disabled={
+                              !canPatch || Boolean(busy[`restore:${account.id}`])
+                            }
                             onClick={() => void restoreAccount(account.id)}
                           >
-                            {t("恢复优先级", "Restore priority")}
+                            <RotateCcwIcon data-icon="inline-start" />
+                            {msg.accounts.restore}
                           </Button>
                         )
                       )}
                       <Button
                         size="icon-xs"
                         variant="ghost"
-                        aria-label={t("查看详情", "View details")}
+                        aria-label={msg.app.actions.details}
                         onClick={() => openAccountDrawer(account.id)}
                       >
                         <ChevronRightIcon />
@@ -225,28 +294,25 @@ export function AccountTable({
         </Table>
       </div>
 
-      {/* Mobile card list */}
+      {/* Mobile list */}
       <div className="flex flex-col divide-y divide-border md:hidden">
         {accounts.map((account) => {
           const selected = Boolean(isManual && selectedIds?.has(account.id))
           const name = accountNameText(account)
-          const prioChanged =
-            account.original !== null &&
-            Number(account.original) !== Number(account.priority)
 
           return (
             <div
               key={account.id}
               className={cn(
                 "flex items-start gap-2.5 px-3.5 py-3 text-xs",
-                selected && "bg-info-soft"
+                selected && "bg-info-soft/70"
               )}
             >
               {isManual && (
                 <div className="pt-0.5">
                   <Checkbox
                     checked={selected}
-                    aria-label={t("选择 ", "Select ") + name}
+                    aria-label={name}
                     onCheckedChange={(checked) =>
                       onToggleSelect?.(account.id, checked === true)
                     }
@@ -255,7 +321,7 @@ export function AccountTable({
               )}
               <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       className="text-left text-[13px] font-semibold break-all hover:text-info-foreground hover:underline"
@@ -264,28 +330,26 @@ export function AccountTable({
                       {name}
                     </button>
                     {account.subscription && (
-                      <div className="text-[11px] text-muted-foreground">
-                        {account.subscription}
-                      </div>
+                      <ToneBadge
+                        text={account.subscription}
+                        tone="neutral"
+                        className="h-4 px-1.5 text-[10px]"
+                      />
                     )}
                   </div>
-                  <div className="flex shrink-0 flex-col items-end font-mono">
-                    <span className="font-semibold">{account.priority}</span>
-                    {prioChanged && (
-                      <span className="text-[10.5px] text-muted-foreground">
-                        {t("原来是 ", "was ")}
-                        {account.original}
-                      </span>
-                    )}
-                  </div>
+                  <PriorityChip
+                    priority={account.priority}
+                    original={account.original}
+                  />
                 </div>
 
                 <AccountStatusBadges account={account} />
 
                 <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <div>
-                    <ResultValueBadge value={account.last_result} />
-                  </div>
+                  <ResultValueBadge
+                    value={account.last_result}
+                    onClick={() => openHistoryWith({ account: account.id })}
+                  />
                   <div className="flex items-center gap-1">
                     {isManual ? (
                       <Button
@@ -294,24 +358,26 @@ export function AccountTable({
                         disabled={Boolean(busy.run)}
                         onClick={() => void runTest([account.id])}
                       >
-                        {t("检测", "Check")}
+                        {msg.accounts.check}
                       </Button>
                     ) : (
                       isAccountOwned(account) && (
                         <Button
                           size="xs"
                           variant="outline"
-                          disabled={!canPatch || Boolean(busy[`restore:${account.id}`])}
+                          disabled={
+                            !canPatch || Boolean(busy[`restore:${account.id}`])
+                          }
                           onClick={() => void restoreAccount(account.id)}
                         >
-                          {t("恢复优先级", "Restore priority")}
+                          {msg.accounts.restore}
                         </Button>
                       )
                     )}
                     <Button
                       size="icon-xs"
                       variant="ghost"
-                      aria-label={t("查看详情", "View details")}
+                      aria-label={msg.app.actions.details}
                       onClick={() => openAccountDrawer(account.id)}
                     >
                       <ChevronRightIcon />

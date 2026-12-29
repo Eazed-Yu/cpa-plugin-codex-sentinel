@@ -7,7 +7,8 @@ import {
   TEST_PRESETS,
   dateLocale,
   envHint,
-  tr,
+  fmtMsg,
+  getMessages,
 } from "@/lib/i18n"
 import type {
   Account,
@@ -299,8 +300,8 @@ export function parseDateTimeInput(value: string): number {
 export function msLabel(value: unknown): string {
   const n = Number(value)
   if (!Number.isFinite(n) || n < 0) return "—"
-  if (n < 1000) return `${Math.round(n)} ms`
-  return `${(n / 1000).toFixed(2)} s`
+  if (n < 1000) return `${Math.round(n)}ms`
+  return `${(n / 1000).toFixed(2)}s`
 }
 
 export function pctValue(value: unknown): number | null {
@@ -355,9 +356,10 @@ export function fingerprintLabel(
     probability?: number
   }
 ): string {
-  if (isScreened(r)) return tr(lang, "未查指纹", "No fingerprint check")
-  if (r.error === "disagreement") return tr(lang, "各轮不一致", "Mixed rounds")
-  if (!r.top) return tr(lang, "无指纹排名", "No fingerprint ranking")
+  const m = getMessages(lang).detail
+  if (isScreened(r)) return m.noFingerprint
+  if (r.error === "disagreement") return m.mixedRounds
+  if (!r.top) return m.noRanking
   return r.top + (r.probability ? ` · ${probabilityLabel(r.probability)}` : "")
 }
 
@@ -396,49 +398,6 @@ export function testCalls(
   return { audio, rounds, base, max: base + (rounds ? 1 : 0) }
 }
 
-export function testNote(
-  lang: Lang,
-  test: TestConfig,
-  audioModels: string[],
-  budgetLimit: number,
-  requestsToday: number
-): string {
-  const { audio, rounds, base, max } = testCalls(test, audioModels)
-  if (!max) {
-    return tr(
-      lang,
-      "这个模型没有开启音频检测，请换一种方式。",
-      "Audio checks are off for this model. Pick another method."
-    )
-  }
-  const parts: string[] = []
-  if (audio) parts.push(tr(lang, `音频 ${audio} 次`, `${audio} audio`))
-  if (rounds) {
-    if (test.mode === "adaptive" && audio) parts.push(tr(lang, "按需复核", "as needed"))
-    parts.push(tr(lang, `指纹 ${rounds} 轮 × 3 次`, `${rounds} × 3 fingerprint calls`))
-    parts.push(tr(lang, "无效样本最多补采 1 次", "up to 1 replacement for an invalid sample"))
-  }
-  const remaining = Math.max(0, budgetLimit - requestsToday)
-  if (budgetLimit > 0 && remaining < base) {
-    parts.push(
-      tr(
-        lang,
-        `今日仅剩 ${remaining} 次，预算不足时会跳过`,
-        `${remaining} left today, checks may be skipped`
-      )
-    )
-  }
-  return (
-    tr(
-      lang,
-      `每个账号预留 ${base} 次，最多调用 ${max} 次，按实际调用扣减`,
-      `Reserve ${base} calls per account, up to ${max}. Only actual calls are charged.`
-    ) +
-    " · " +
-    parts.join(" · ")
-  )
-}
-
 export function runBudgetNote(
   lang: Lang,
   count: number,
@@ -446,34 +405,19 @@ export function runBudgetNote(
   config: Config,
   requestsToday: number
 ): string {
+  const c = getMessages(lang).confirm
   const { base, max } = testCalls(test, config.audio_models)
   const available = Math.max(0, config.budget - requestsToday)
   const parallel = Math.min(count, config.concurrency)
-  let note = tr(
-    lang,
-    ` 最多同时查 ${parallel} 个账号。`,
-    ` Up to ${parallel} accounts at once.`
-  )
+  let note = fmtMsg(c.budgetParallel, { n: parallel })
   if (config.budget > 0) {
-    note += tr(lang, ` 今日剩余 ${available} 次。`, ` ${available} calls left today.`)
+    note += fmtMsg(c.budgetLeft, { n: available })
     if (available < base) {
-      note += tr(
-        lang,
-        ` 单个账号需预留 ${base} 次，当前预算不足，任务将跳过。`,
-        ` Each account needs ${base} reserved calls. This run would be skipped.`
-      )
+      note += fmtMsg(c.budgetWillSkip, { base })
     } else if (available < count * base) {
-      note += tr(
-        lang,
-        ` 若全部账号都执行完整检测需 ${count * base} 次，部分账号可能跳过。`,
-        ` All full checks would need ${count * base} calls. Some accounts may be skipped.`
-      )
+      note += fmtMsg(c.budgetPartial, { need: count * base })
     } else if (available < count * max) {
-      note += tr(
-        lang,
-        " 若需补采，剩余次数可能不够。",
-        " Some replacement samples may not fit the budget."
-      )
+      note += c.budgetNoReplace
     }
   }
   return note
@@ -491,38 +435,26 @@ export function buildTest(test: Partial<TestConfig> | null | undefined): TestCon
 }
 
 export function modelNameIssue(lang: Lang, value: unknown): string {
+  const v = getMessages(lang).validation
   const text = String(value == null ? "" : value).trim()
-  if (!text) return tr(lang, "不能为空。", "cannot be empty.")
-  if (!MODEL_RE.test(text)) {
-    return tr(
-      lang,
-      "只能使用字母、数字及 _ . / : -（最多 160 字符）。",
-      "use only letters, digits and _ . / : - (up to 160 characters)."
-    )
-  }
+  if (!text) return v.notEmpty
+  if (!MODEL_RE.test(text)) return v.modelPattern
   return ""
 }
 
 export function validateTest(lang: Lang, test: Partial<TestConfig>): string {
-  if (!test.mode || !MODES.includes(test.mode)) {
-    return tr(lang, "无效的检测模式。", "Invalid test mode.")
-  }
+  const m = getMessages(lang)
+  if (!test.mode || !MODES.includes(test.mode)) return m.validation.invalidMode
   const rounds = Number(test.rounds)
-  if (!Number.isInteger(rounds) || rounds < 1 || rounds > 12) {
-    return tr(lang, "检测轮数必须是 1–12 之间的整数。", "Rounds must be an integer between 1 and 12.")
-  }
+  if (!Number.isInteger(rounds) || rounds < 1 || rounds > 12) return m.validation.roundsRange
   const audioCount = Number(test.audio_count)
   if (!Number.isInteger(audioCount) || audioCount < 1 || audioCount > 10) {
-    return tr(
-      lang,
-      "音频样本数必须是 1–10 之间的整数。",
-      "Audio samples must be an integer between 1 and 10."
-    )
+    return m.validation.audioCountRange
   }
   const modelIssue = modelNameIssue(lang, test.model)
-  if (modelIssue) return `${tr(lang, "目标模型", "Target model")}: ${modelIssue}`
+  if (modelIssue) return `${m.manual.fields.targetModel}: ${modelIssue}`
   const audioIssue = modelNameIssue(lang, test.audio_model)
-  if (audioIssue) return `${tr(lang, "音频用的模型", "Audio model")}: ${audioIssue}`
+  if (audioIssue) return `${m.manual.fields.audioModel}: ${audioIssue}`
   return ""
 }
 
@@ -583,30 +515,27 @@ export function isValidZone(zone: string): boolean {
 }
 
 export function planScopeText(lang: Lang, plan: Plan): string {
+  const s = getMessages(lang).schedule
   const parts = [
     plan.include.length
-      ? tr(lang, `${plan.include.length} 个指定账号`, `${plan.include.length} chosen accounts`)
-      : tr(lang, "全部账号", "All accounts"),
+      ? fmtMsg(s.chosenAccounts, { n: plan.include.length })
+      : s.allAccounts,
   ]
   if (plan.subscription) parts.push(plan.subscription)
-  if (plan.exclude.length) {
-    parts.push(tr(lang, `排除 ${plan.exclude.length} 个`, `${plan.exclude.length} excluded`))
-  }
+  if (plan.exclude.length) parts.push(fmtMsg(s.excluded, { n: plan.exclude.length }))
   return parts.join(" · ")
 }
 
 export function planTimingText(lang: Lang, plan: Plan): string {
+  const s = getMessages(lang).schedule
   if (plan.daily) {
-    return (
-      tr(lang, "每天 ", "Daily at ") +
-      plan.daily +
-      (plan.zone === localZone() ? "" : ` (${plan.zone})`)
-    )
+    const base = fmtMsg(s.dailyAt, { time: plan.daily })
+    return plan.zone === localZone() ? base : `${base} (${plan.zone})`
   }
   const hours = plan.interval / 60
   return Number.isInteger(hours)
-    ? tr(lang, `每 ${hours} 小时`, `Every ${hours} h`)
-    : tr(lang, `每 ${plan.interval} 分钟`, `Every ${plan.interval} min`)
+    ? fmtMsg(s.everyHours, { n: hours })
+    : fmtMsg(s.everyMins, { n: plan.interval })
 }
 
 export function validatePlan(
@@ -615,68 +544,28 @@ export function validatePlan(
   planPick: "all" | "some",
   planTiming: string
 ): { field: string; message: string } {
-  if (!plan.name) {
-    return { field: "plan-name", message: tr(lang, "请输入计划名称。", "Enter a plan name.") }
-  }
-  if (plan.name.length > 150) {
-    return {
-      field: "plan-name",
-      message: tr(lang, "计划名称最多 150 个字符。", "Plan names can be at most 150 characters."),
-    }
-  }
+  const v = getMessages(lang).validation
+  if (!plan.name) return { field: "plan-name", message: v.planNameRequired }
+  if (plan.name.length > 150) return { field: "plan-name", message: v.planNameLen }
   const testIssue = validateTest(lang, plan.test)
   if (testIssue) return { field: "plan-model", message: testIssue }
   if (planPick === "some" && !plan.include.length) {
-    return {
-      field: "picker-plan-include-search",
-      message: tr(lang, "请至少选择一个账号。", "Choose at least one account."),
-    }
+    return { field: "picker-plan-include-search", message: v.chooseOneAccount }
   }
-  if (planTiming === "daily" && !plan.daily) {
-    return { field: "plan-daily", message: tr(lang, "请选择时间。", "Pick a time.") }
-  }
+  if (planTiming === "daily" && !plan.daily) return { field: "plan-daily", message: v.pickTime }
   if (plan.daily && !/^([01]\d|2[0-3]):[0-5]\d$/.test(plan.daily)) {
-    return {
-      field: "plan-daily",
-      message: tr(lang, "每日时间必须是 HH:MM。", "Daily time must be HH:MM."),
-    }
+    return { field: "plan-daily", message: v.dailyFormat }
   }
   if (!Number.isInteger(plan.interval) || plan.interval < 1 || plan.interval > 525600) {
-    return {
-      field: "plan-interval",
-      message: tr(
-        lang,
-        "间隔必须是 1–525600 分钟之间的整数。",
-        "Interval must be an integer between 1 and 525600 minutes."
-      ),
-    }
+    return { field: "plan-interval", message: v.intervalRange }
   }
   if (!Number.isInteger(plan.retest) || plan.retest < 1 || plan.retest > 525600) {
-    return {
-      field: "plan-retest",
-      message: tr(
-        lang,
-        "复查间隔必须是 1–525600 分钟之间的整数。",
-        "Retest must be an integer between 1 and 525600 minutes."
-      ),
-    }
+    return { field: "plan-retest", message: v.retestRange }
   }
   if (!Number.isInteger(plan.jitter) || plan.jitter < 0 || plan.jitter > 50) {
-    return {
-      field: "plan-jitter",
-      message: tr(lang, "随机推迟必须在 0–50 之间。", "Jitter must be between 0 and 50."),
-    }
+    return { field: "plan-jitter", message: v.jitterRange }
   }
-  if (!isValidZone(plan.zone)) {
-    return {
-      field: "plan-zone",
-      message: tr(
-        lang,
-        "时区必须是有效的 IANA 名称，例如 UTC 或 Asia/Shanghai。",
-        "Timezone must be a valid IANA name such as UTC or Asia/Shanghai."
-      ),
-    }
-  }
+  if (!isValidZone(plan.zone)) return { field: "plan-zone", message: v.invalidZone }
   return { field: "", message: "" }
 }
 
@@ -684,47 +573,25 @@ export function aliasesIssue(
   lang: Lang,
   text: string
 ): { value: Record<string, string>; error: string } {
+  const v = getMessages(lang).validation
   const trimmed = String(text || "").trim()
   if (!trimmed) return { value: {}, error: "" }
   let parsed: unknown
   try {
     parsed = JSON.parse(trimmed)
   } catch {
-    return {
-      value: {},
-      error: tr(lang, "别名必须是有效的 JSON。", "Aliases must be valid JSON."),
-    }
+    return { value: {}, error: v.aliasesJson }
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return {
-      value: {},
-      error: tr(
-        lang,
-        "别名必须是 JSON 对象（模型名 → 参考库名称）。",
-        "Aliases must be a JSON object (model name → bank name)."
-      ),
-    }
+    return { value: {}, error: v.aliasesObj }
   }
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
     if (typeof value !== "string") {
-      return {
-        value: {},
-        error: tr(lang, `别名 ${key} 的值必须是字符串。`, `Alias ${key} must map to a string.`),
-      }
+      return { value: {}, error: fmtMsg(v.aliasStr, { key }) }
     }
-    if (!MODEL_RE.test(key)) {
-      return {
-        value: {},
-        error: tr(lang, `别名的键不合法：${key}`, `Invalid alias key: ${key}`),
-      }
-    }
-    if (!MODEL_RE.test(value)) {
-      return {
-        value: {},
-        error: tr(lang, `别名的值不合法：${value}`, `Invalid alias value: ${value}`),
-      }
-    }
+    if (!MODEL_RE.test(key)) return { value: {}, error: fmtMsg(v.aliasKey, { key }) }
+    if (!MODEL_RE.test(value)) return { value: {}, error: fmtMsg(v.aliasVal, { val: value }) }
     out[key] = value
   }
   return { value: out, error: "" }
@@ -751,36 +618,33 @@ export function validateSettings(
   aliasesText: string,
   canPatch: boolean
 ): { field: string; message: string; alias?: boolean } {
-  const checks: Array<[string, number | "", number, number, string, string]> = [
-    ["period", d.period, 0, 10000, "定期细查必须是 0–10000 的整数。", "Review interval must be an integer between 0 and 10000."],
-    ["concurrency", d.concurrency, 1, 32, "最大并发必须是 1–32 的整数。", "Concurrency must be an integer between 1 and 32."],
-    ["timeout", d.timeout, 1, 900, "超时必须是 1–900 的整数。", "Timeout must be an integer between 1 and 900."],
-    ["budget", d.budget, 0, 10000000, "预算必须是 0–10000000 的整数。", "Budget must be an integer between 0 and 10000000."],
-    ["retention", d.retention, 1, 3650, "历史保留天数必须是 1–3650 的整数。", "Retention must be an integer between 1 and 3650."],
-    ["priority", d.priority, -1000000, 1000000, "异常账号的优先级必须是 -1000000–1000000 的整数。", "Demoted priority must be an integer between -1000000 and 1000000."],
-    ["min-samples", d.min_samples, 1, 1000, "最少有效回答必须是 1–1000 的整数。", "Minimum samples must be an integer between 1 and 1000."],
-    ["bad-count", d.bad_count, 1, 100, "异常确认次数必须是 1–100 的整数。", "Bad confirmations must be an integer between 1 and 100."],
-    ["good-count", d.good_count, 1, 100, "恢复确认次数必须是 1–100 的整数。", "Good confirmations must be an integer between 1 and 100."],
-    ["gap", d.gap, 0, 43200, "最小确认间隔必须是 0–43200 分钟。", "Minimum confirmation gap must be between 0 and 43200 minutes."],
-    ["max-percent", d.max_percent, 0, 100, "最多处理比例必须在 0–100 之间。", "Max demoted share must be between 0 and 100."],
-    ["cooldown", d.cooldown, 0, 43200, "重复提醒间隔必须是 0–43200 分钟。", "Notification cooldown must be between 0 and 43200 minutes."],
+  const m = getMessages(lang)
+  const checks: Array<[string, number | "", number, number, string]> = [
+    ["period", d.period, 0, 10000, m.settings.period],
+    ["concurrency", d.concurrency, 1, 32, m.settings.concurrency],
+    ["timeout", d.timeout, 1, 900, m.settings.timeout],
+    ["budget", d.budget, 0, 10000000, m.settings.budget],
+    ["retention", d.retention, 1, 3650, m.settings.retention],
+    ["priority", d.priority, -1000000, 1000000, m.settings.priority],
+    ["min-samples", d.min_samples, 1, 1000, m.settings.minSamples],
+    ["bad-count", d.bad_count, 1, 100, m.settings.badCount],
+    ["good-count", d.good_count, 1, 100, m.settings.goodCount],
+    ["gap", d.gap, 0, 43200, m.settings.gap],
+    ["max-percent", d.max_percent, 0, 100, m.settings.maxPercent],
+    ["cooldown", d.cooldown, 0, 43200, m.settings.cooldown],
   ]
-  for (const [id, value, min, max, zh, en] of checks) {
+  for (const [id, value, min, max, fieldLabel] of checks) {
     const n = Number(value)
     if (value === "" || !Number.isInteger(n) || n < min || n > max) {
-      return { field: `cfg-${id}`, message: tr(lang, zh, en) }
+      return {
+        field: `cfg-${id}`,
+        message: fmtMsg(m.validation.intRange, { field: fieldLabel, min, max }),
+      }
     }
   }
   const threshold = Number(d.threshold)
   if (d.threshold === "" || !Number.isFinite(threshold) || threshold <= 0 || threshold > 1) {
-    return {
-      field: "cfg-threshold",
-      message: tr(
-        lang,
-        "最低相似度必须大于 0 且不超过 1。",
-        "Minimum similarity must be greater than 0 and at most 1."
-      ),
-    }
+    return { field: "cfg-threshold", message: m.validation.thresholdRange }
   }
   const testIssue = validateTest(lang, {
     ...d.test,
@@ -790,17 +654,14 @@ export function validateSettings(
   if (testIssue) return { field: "settings-model", message: testIssue }
   const policyIssue = modelNameIssue(lang, d.policy_model)
   if (policyIssue) {
-    return {
-      field: "cfg-policy-model",
-      message: `${tr(lang, "以哪个模型为准", "Judge on model")}: ${policyIssue}`,
-    }
+    return { field: "cfg-policy-model", message: `${m.settings.policyModel}: ${policyIssue}` }
   }
   for (const model of arr(d.audio_models)) {
     const issue = modelNameIssue(lang, model)
     if (issue) {
       return {
         field: "cfg-audio-models",
-        message: `${tr(lang, "支持音频的模型：", "Models with audio: ")}${model} ${issue}`,
+        message: `${m.settings.audioModels}: ${model} ${issue}`,
       }
     }
   }

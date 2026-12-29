@@ -1,6 +1,6 @@
 import { derivePrefix } from "@/lib/cpa-auth"
 import { arr } from "@/lib/format"
-import { tr } from "@/lib/i18n"
+import { getMessages } from "@/lib/i18n"
 import type { Lang, TransportState } from "@/types/api"
 
 export const PLUGIN_ID = "cpa-codex-sentinel"
@@ -65,10 +65,10 @@ export function createApiClient(deps: ApiClientDeps) {
     extraHeaders?: Record<string, string>,
     timeoutMs = 30_000
   ): Promise<HttpResult> {
-    const lang = deps.getLang()
+    const m = getMessages(deps.getLang())
     const key = deps.getKey()
     if (!key) {
-      throw new AuthError(tr(lang, "需要填写 CPA 管理密钥。", "A CPA management key is required."))
+      throw new AuthError(m.errors.needAuthKey)
     }
     const headers: Record<string, string> = {
       Accept: "application/json",
@@ -95,19 +95,9 @@ export function createApiClient(deps: ApiClientDeps) {
     } catch (err) {
       clearTimeout(timer)
       if (err instanceof Error && err.name === "AbortError") {
-        throw new Error(
-          tr(lang, "请求超时，请稍后重试。", "The request timed out. Please try again."),
-          { cause: err }
-        )
+        throw new Error(m.errors.reqTimeout, { cause: err })
       }
-      throw new Error(
-        tr(
-          lang,
-          "无法连接服务，请检查网络或 CPA 状态。",
-          "Could not reach the service. Check the network or CPA status."
-        ),
-        { cause: err }
-      )
+      throw new Error(m.errors.networkError, { cause: err })
     }
     clearTimeout(timer)
     let data: Record<string, unknown> | null
@@ -118,28 +108,19 @@ export function createApiClient(deps: ApiClientDeps) {
       data = null
     }
     if (response.status === 401) {
-      throw new AuthError(
-        tr(
-          lang,
-          "管理密钥无效或已失效，请重新输入。",
-          "The management key is invalid or has expired. Enter it again."
-        )
-      )
+      throw new AuthError(m.errors.authExpired)
     }
     return { status: response.status, ok: response.ok, data, text }
   }
 
-  // Never downgrade a failed v8 ownership check to an unscoped request.
   async function resolveTransport(): Promise<TransportState> {
-    const lang = deps.getLang()
+    const m = getMessages(deps.getLang())
     const res = await httpJson("GET", PREFIX + PLUGINS_PATH, undefined, undefined, 15_000)
     if (!res.ok) throw errorFromResponse(res)
     const plugins = arr(res.data?.plugins as Array<Record<string, unknown>> | undefined)
     const entry = plugins.find((p) => p.id === PLUGIN_ID && Boolean(p.registered))
     if (!entry?.runtime_generation) {
-      throw new Error(
-        tr(lang, "插件尚未注册，请刷新。", "Plugin is not registered. Refresh the page.")
-      )
+      throw new Error(m.errors.pluginNotRegistered)
     }
     const next: TransportState = {
       mode: "v8",
@@ -155,7 +136,7 @@ export function createApiClient(deps: ApiClientDeps) {
     payload: Record<string, unknown> = {},
     options: { timeoutMs?: number; allowRetry?: boolean } = {}
   ): Promise<T> {
-    const lang = deps.getLang()
+    const m = getMessages(deps.getLang())
     let transport = deps.getTransport()
     if (!transport.mode) {
       transport = await resolveTransport()
@@ -189,7 +170,7 @@ export function createApiClient(deps: ApiClientDeps) {
     }
     if (!res.ok) throw errorFromResponse(res)
     if (res.data === null || typeof res.data !== "object" || Array.isArray(res.data)) {
-      throw new Error(tr(lang, "服务返回了无效响应。", "The service returned an invalid response."))
+      throw new Error(m.errors.invalidResponse)
     }
     return res.data as T
   }

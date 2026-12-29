@@ -1,6 +1,14 @@
 import { cn } from "cn"
-import { PlusIcon, Trash2Icon } from "lucide-react"
+import {
+  ClockIcon,
+  PencilIcon,
+  PlayIcon,
+  PlusIcon,
+  SparklesIcon,
+  Trash2Icon,
+} from "lucide-react"
 
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -11,22 +19,25 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Switch } from "@/components/ui/switch"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { CollapsibleCard } from "@/components/sentinel/CollapsibleCard"
 import { GuardBanner } from "@/components/sentinel/GuardBanner"
-import { HelpTip } from "@/components/sentinel/HelpTip"
 import { JobsPanel } from "@/components/sentinel/JobsPanel"
+import { ToneBadge } from "@/components/sentinel/StatusBadge"
 import { useSentinel } from "@/context/sentinel-context"
 import {
   fmtShortTime,
   planScopeText,
   planTimingText,
-  testNote,
+  testCalls,
   testPreset,
 } from "@/lib/format"
-import { PLAN_TEMPLATES, labelOf } from "@/lib/i18n"
+import { PLAN_TEMPLATES, fmtMsg, labelOf, toneOf } from "@/lib/i18n"
 
 export function SchedulePage() {
   const {
     lang,
+    msg,
     plans,
     config,
     requestsToday,
@@ -35,23 +46,31 @@ export function SchedulePage() {
     togglePlan,
     startPlan,
     deletePlan,
-    t,
   } = useSentinel()
 
   const hasPlans = plans.length > 0
+  const budgetLeft =
+    config.budget > 0 ? Math.max(0, config.budget - requestsToday) : null
 
   return (
     <div className="flex flex-col gap-3.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[22px] font-bold tracking-tight">
-          {t("计划", "Plans")}
-        </h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-xl font-bold tracking-tight">
+            {msg.schedule.title}
+          </h1>
+          {hasPlans && (
+            <Badge variant="neutral" className="font-mono">
+              {plans.filter((p) => p.enabled).length}/{plans.length}
+            </Badge>
+          )}
+        </div>
         <Button
           variant={hasPlans ? "default" : "outline"}
           onClick={() => openPlanEditor(null)}
         >
           <PlusIcon data-icon="inline-start" />
-          {t("新建计划", "New plan")}
+          {msg.schedule.newPlan}
         </Button>
       </div>
 
@@ -61,57 +80,121 @@ export function SchedulePage() {
       {hasPlans && (
         <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
           {plans.map((plan) => {
-            const status =
+            const statusText =
               plan.enabled && plan.next
-                ? t("下次 ", "Next ") + fmtShortTime(lang, plan.next)
+                ? fmtMsg(msg.schedule.nextRun, {
+                    time: fmtShortTime(lang, plan.next),
+                  })
                 : plan.last_success
-                  ? t("上次 ", "Last ") + fmtShortTime(lang, plan.last_success)
-                  : t("还没运行过", "Never run")
+                  ? fmtMsg(msg.schedule.lastRun, {
+                      time: fmtShortTime(lang, plan.last_success),
+                    })
+                  : msg.schedule.neverRun
+
+            const preset = testPreset(plan.test)
             const modeLabel =
-              testPreset(plan.test) === "quick"
-                ? t("快速", "Quick")
+              preset === "quick"
+                ? msg.manual.preset.quick.title
                 : labelOf(lang, "mode", plan.test.mode)
+            const calls = testCalls(plan.test, config.audio_models)
+            const audioBlocked =
+              plan.test.mode === "audio_only" && calls.audio === 0
+            const lowBudget =
+              budgetLeft !== null && calls.base > 0 && budgetLeft < calls.base
 
             return (
               <Card
                 key={plan.id}
-                className={cn(!plan.enabled && "opacity-85")}
+                className={cn(
+                  "gap-3 py-3.5 transition-opacity",
+                  !plan.enabled && "opacity-75"
+                )}
               >
-                <CardHeader className="items-start">
-                  <CardTitle className="text-[15px] break-words">
-                    {plan.name || t("未命名计划", "Unnamed plan")}
+                <CardHeader className="items-center px-4">
+                  <CardTitle className="flex items-center gap-2 text-[15px] break-words">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "size-2 shrink-0 rounded-full",
+                        plan.enabled ? "bg-success" : "bg-muted-foreground/40"
+                      )}
+                    />
+                    <span>{plan.name || msg.schedule.unnamed}</span>
                   </CardTitle>
                   <CardAction>
                     <Switch
                       checked={plan.enabled}
                       disabled={Boolean(busy[`plan-toggle:${plan.id}`])}
-                      aria-label={t("启用 ", "Enable ") + plan.name}
+                      aria-label={plan.name || msg.schedule.unnamed}
                       onCheckedChange={() => void togglePlan(plan.id)}
                     />
                   </CardAction>
                 </CardHeader>
 
-                <CardContent className="flex flex-col gap-1">
-                  <p className="text-base font-semibold">
+                <CardContent className="flex flex-wrap items-center gap-1.5 px-4">
+                  <Badge variant="info" className="gap-1 font-mono">
+                    <ClockIcon />
                     {planTimingText(lang, plan)}
-                  </p>
-                  <p className="text-xs break-words text-muted-foreground">
-                    {planScopeText(lang, plan)} · {modeLabel} ·{" "}
-                    <span className="font-mono">{plan.test.model || "—"}</span>
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {testNote(
-                      lang,
-                      plan.test,
-                      config.audio_models,
-                      config.budget,
-                      requestsToday
-                    )}
-                  </p>
+                  </Badge>
+                  <Badge variant="neutral">{planScopeText(lang, plan)}</Badge>
+                  <Badge variant={toneOf("mode", plan.test.mode)}>
+                    {modeLabel}
+                  </Badge>
+                  <Badge variant="neutral" className="font-mono">
+                    {plan.test.model || "—"}
+                  </Badge>
+
+                  {audioBlocked ? (
+                    <ToneBadge
+                      text={msg.manual.cost.disabled}
+                      tone="danger"
+                      dot
+                    />
+                  ) : (
+                    <ToneBadge
+                      text={`${calls.base}–${calls.max} ${msg.settings.units.calls}`}
+                      tone={lowBudget ? "warning" : "neutral"}
+                      help={fmtMsg(msg.manual.cost.hoverDetail, {
+                        base: calls.base,
+                        max: calls.max,
+                      })}
+                      detailRows={[
+                        ...(calls.audio > 0
+                          ? [
+                              {
+                                label: msg.labels.kind.audio,
+                                value: String(calls.audio),
+                              },
+                            ]
+                          : []),
+                        ...(calls.rounds > 0
+                          ? [
+                              {
+                                label: msg.labels.kind.fingerprint,
+                                value: `${calls.rounds}×3`,
+                              },
+                            ]
+                          : []),
+                        ...(budgetLeft !== null
+                          ? [
+                              {
+                                label: msg.overview.metrics.callsToday,
+                                value: fmtMsg(msg.manual.cost.budgetLow, {
+                                  left: budgetLeft,
+                                }),
+                              },
+                            ]
+                          : []),
+                      ]}
+                      className="font-mono"
+                    />
+                  )}
                 </CardContent>
 
-                <CardFooter className="flex-wrap justify-between gap-2 text-xs">
-                  <span className="text-muted-foreground">{status}</span>
+                <CardFooter className="flex-wrap justify-between gap-2 border-t border-border px-4 pt-3 text-xs">
+                  <span className="font-mono text-muted-foreground">
+                    {statusText}
+                  </span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button
                       size="xs"
@@ -119,24 +202,31 @@ export function SchedulePage() {
                       disabled={Boolean(busy[`plan-start:${plan.id}`])}
                       onClick={() => void startPlan(plan.id)}
                     >
-                      {t("立即运行", "Run now")}
+                      <PlayIcon data-icon="inline-start" />
+                      {msg.app.actions.runNow}
                     </Button>
                     <Button
                       size="xs"
                       variant="outline"
                       onClick={() => openPlanEditor(plan.id)}
                     >
-                      {t("编辑", "Edit")}
+                      <PencilIcon data-icon="inline-start" />
+                      {msg.app.actions.edit}
                     </Button>
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      disabled={Boolean(busy[`plan-delete:${plan.id}`])}
-                      aria-label={t("删除", "Delete")}
-                      onClick={() => void deletePlan(plan.id)}
-                    >
-                      <Trash2Icon />
-                    </Button>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          disabled={Boolean(busy[`plan-delete:${plan.id}`])}
+                          aria-label={msg.app.actions.delete}
+                          onClick={() => void deletePlan(plan.id)}
+                        >
+                          <Trash2Icon />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>{msg.app.actions.delete}</TooltipContent>
+                    </Tooltip>
                   </div>
                 </CardFooter>
               </Card>
@@ -145,57 +235,49 @@ export function SchedulePage() {
         </div>
       )}
 
-      <Card>
-        <CardHeader className="items-center">
-          <CardTitle className="flex items-center gap-1.5 text-[15px]">
-            <span>
-              {hasPlans
-                ? t("推荐方案", "Suggested plans")
-                : t("选一个方案开始", "Pick a plan to start")}
-            </span>
-            <HelpTip
-              text={t(
-                "先打开编辑窗口，确认后再保存。计划在后台运行，不用开着页面。",
-                "Opens the editor first. Plans run in the background, no page needed."
-              )}
-            />
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <ul className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-            {(Object.keys(PLAN_TEMPLATES) as Array<keyof typeof PLAN_TEMPLATES>).map(
-              (key) => {
-                const text = PLAN_TEMPLATES[key][lang === "en" ? "en" : "zh"]
-                return (
-                  <li
-                    key={key}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-border p-3"
-                  >
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <strong className="text-[13px] font-semibold">
-                        {text[0]}
-                      </strong>
-                      <span className="text-xs text-muted-foreground">
-                        {text[1]}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {text[2]}
-                      </span>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => openPlanEditor(null, key)}
-                    >
-                      {t("使用", "Use")}
-                    </Button>
-                  </li>
-                )
-              }
-            )}
-          </ul>
-        </CardContent>
-      </Card>
+      <CollapsibleCard
+        title={
+          hasPlans ? msg.schedule.templatesTitle : msg.schedule.templatesStart
+        }
+        icon={SparklesIcon}
+        help={msg.schedule.templatesTip}
+        defaultOpen={!hasPlans}
+      >
+        <ul className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+          {(
+            Object.keys(PLAN_TEMPLATES) as Array<keyof typeof PLAN_TEMPLATES>
+          ).map((key) => {
+            const tpl = msg.schedule.templates[key]
+            return (
+              <li
+                key={key}
+                className="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface-subtle p-3"
+              >
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <strong className="text-[13px] font-semibold">
+                      {tpl.title}
+                    </strong>
+                    <Badge variant="info" className="h-4.5 px-1.5 font-mono text-[10.5px]">
+                      {tpl.tag}
+                    </Badge>
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    {tpl.desc}
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openPlanEditor(null, key)}
+                >
+                  {msg.app.actions.use}
+                </Button>
+              </li>
+            )
+          })}
+        </ul>
+      </CollapsibleCard>
     </div>
   )
 }

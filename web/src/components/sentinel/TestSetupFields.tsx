@@ -1,9 +1,15 @@
 import * as React from "react"
+import {
+  LayersIcon,
+  SlidersHorizontalIcon,
+  SparklesIcon,
+  ZapIcon,
+} from "lucide-react"
 
+import { Badge } from "@/components/ui/badge"
 import {
   Field,
   FieldContent,
-  FieldDescription,
   FieldGroup,
   FieldLabel,
   FieldTitle,
@@ -18,10 +24,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { HelpTip } from "@/components/sentinel/HelpTip"
+import { HelpTip, TipWrapper } from "@/components/sentinel/HelpTip"
+import { ToneBadge } from "@/components/sentinel/StatusBadge"
 import { useSentinel } from "@/context/sentinel-context"
-import { testNote, testPreset, uniqueValues } from "@/lib/format"
-import { MODES, MODE_TEXT, PRESET_ORDER, PRESET_TEXT, TEST_PRESETS } from "@/lib/i18n"
+import { testCalls, testPreset, uniqueValues } from "@/lib/format"
+import { MODES, PRESET_ORDER, TEST_PRESETS, fmtMsg } from "@/lib/i18n"
 import type { PresetKey, TestConfig, TestMode } from "@/types/api"
 
 export interface EditableTest {
@@ -30,6 +37,13 @@ export interface EditableTest {
   model: string
   audio_count: number | ""
   rounds: number | ""
+}
+
+const PRESET_ICONS: Record<PresetKey, React.ComponentType<{ className?: string }>> = {
+  smart: SparklesIcon,
+  quick: ZapIcon,
+  full: LayersIcon,
+  custom: SlidersHorizontalIcon,
 }
 
 interface TestSetupFieldsProps {
@@ -51,7 +65,7 @@ export function TestSetupFields({
   onForceCustomChange,
   onChange,
 }: TestSetupFieldsProps) {
-  const { lang, models, requestsToday, t } = useSentinel()
+  const { msg, models, requestsToday } = useSentinel()
 
   const normalizedForPreset: TestConfig = {
     mode: value.mode,
@@ -98,49 +112,55 @@ export function TestSetupFields({
   const audioListId = `dl-audio-${scope}`
   const showAudioModel = isCustom || value.model !== value.audio_model
 
+  const cost = testCalls(normalizedForPreset, audioModels)
+  const remaining = Math.max(0, budgetLimit - requestsToday)
+  const budgetLow = budgetLimit > 0 && remaining < cost.base
+
   return (
-    <FieldGroup className="gap-4">
+    <FieldGroup className="gap-3.5">
       <RadioGroup
         value={activePreset}
         onValueChange={handlePresetChange}
-        aria-label={t("检测方式", "Method")}
-        className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4"
+        aria-label={msg.manual.methodTitle}
+        className="grid grid-cols-2 gap-2 lg:grid-cols-4"
       >
         {PRESET_ORDER.map((preset) => {
-          const [zhTitle, enTitle, zhDesc, enDesc] = PRESET_TEXT[preset]
+          const Icon = PRESET_ICONS[preset]
+          const meta = msg.manual.preset[preset]
           const itemId = `${idPrefix}preset-${preset}`
           return (
-            <FieldLabel key={preset} htmlFor={itemId} className="cursor-pointer">
-              <Field orientation="horizontal" className="items-start">
-                <FieldContent>
-                  <FieldTitle className="text-[13px] font-semibold">
-                    {t(zhTitle, enTitle)}
-                  </FieldTitle>
-                  <FieldDescription className="text-xs">
-                    {t(zhDesc, enDesc)}
-                  </FieldDescription>
-                </FieldContent>
-                <RadioGroupItem id={itemId} value={preset} />
-              </Field>
-            </FieldLabel>
+            <TipWrapper key={preset} text={meta.desc}>
+              <FieldLabel htmlFor={itemId} className="cursor-pointer">
+                <Field orientation="horizontal" className="items-center">
+                  <FieldContent className="gap-1">
+                    <FieldTitle className="text-[13px] font-semibold">
+                      <Icon className="size-3.5 text-muted-foreground" />
+                      <span>{meta.title}</span>
+                    </FieldTitle>
+                    <Badge variant="neutral" className="h-4.5 px-1.5 font-mono text-[10.5px]">
+                      {meta.cost}
+                    </Badge>
+                  </FieldContent>
+                  <RadioGroupItem id={itemId} value={preset} />
+                </Field>
+              </FieldLabel>
+            </TipWrapper>
           )
         })}
       </RadioGroup>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Field>
-          <FieldLabel htmlFor={`${idPrefix}model`} className="text-xs font-semibold text-muted-foreground">
-            <span>{t("目标模型", "Target model")}</span>
-            <HelpTip
-              text={t(
-                "检查账号实际给的是不是这个模型。名称要和 CPA 里的一致。",
-                "Checks whether the account really serves this model. Use the name shown in CPA."
-              )}
-            />
+          <FieldLabel
+            htmlFor={`${idPrefix}model`}
+            className="text-xs font-semibold text-muted-foreground"
+          >
+            <span>{msg.manual.fields.targetModel}</span>
+            <HelpTip text={msg.manual.fields.targetModelTip} />
           </FieldLabel>
           <Input
             id={`${idPrefix}model`}
-            className="font-mono"
+            className="bg-field-bg font-mono"
             list={modelListId}
             value={value.model}
             autoComplete="off"
@@ -151,14 +171,12 @@ export function TestSetupFields({
         {isCustom && (
           <>
             <Field>
-              <FieldLabel htmlFor={`${idPrefix}mode`} className="text-xs font-semibold text-muted-foreground">
-                <span>{t("方式", "Method")}</span>
-                <HelpTip
-                  text={t(
-                    "音频：让模型听提示音，调用少。指纹：对比回答数字的习惯，更准但调用多。",
-                    "Audio: the model listens to beeps, few calls. Fingerprint: compares how it answers with numbers, more accurate but more calls."
-                  )}
-                />
+              <FieldLabel
+                htmlFor={`${idPrefix}mode`}
+                className="text-xs font-semibold text-muted-foreground"
+              >
+                <span>{msg.manual.fields.method}</span>
+                <HelpTip text={msg.manual.fields.methodTip} />
               </FieldLabel>
               <Select
                 value={value.mode}
@@ -167,14 +185,14 @@ export function TestSetupFields({
                   onChange({ ...value, mode: nextMode as TestMode }, "mode")
                 }}
               >
-                <SelectTrigger id={`${idPrefix}mode`} className="w-full">
+                <SelectTrigger id={`${idPrefix}mode`} className="w-full bg-field-bg">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
                     {MODES.map((m) => (
                       <SelectItem key={m} value={m}>
-                        {t(MODE_TEXT[m][0], MODE_TEXT[m][1])}
+                        {msg.manual.modeDetail[m]}
                       </SelectItem>
                     ))}
                   </SelectGroup>
@@ -183,13 +201,17 @@ export function TestSetupFields({
             </Field>
 
             <Field>
-              <FieldLabel htmlFor={`${idPrefix}rounds`} className="text-xs font-semibold text-muted-foreground">
-                <span>{t("指纹轮数", "Fingerprint rounds")}</span>
-                <HelpTip text={t("1–12 轮，每轮调用 3 次。", "1–12 rounds, 3 calls each.")} />
+              <FieldLabel
+                htmlFor={`${idPrefix}rounds`}
+                className="text-xs font-semibold text-muted-foreground"
+              >
+                <span>{msg.manual.fields.rounds}</span>
+                <HelpTip text={msg.manual.fields.roundsTip} />
               </FieldLabel>
               <Input
                 id={`${idPrefix}rounds`}
                 type="number"
+                className="bg-field-bg font-mono"
                 min={1}
                 max={12}
                 step={1}
@@ -208,13 +230,17 @@ export function TestSetupFields({
             </Field>
 
             <Field>
-              <FieldLabel htmlFor={`${idPrefix}audio_count`} className="text-xs font-semibold text-muted-foreground">
-                <span>{t("音频次数", "Audio samples")}</span>
-                <HelpTip text={t("1–10 次。", "1–10.")} />
+              <FieldLabel
+                htmlFor={`${idPrefix}audio_count`}
+                className="text-xs font-semibold text-muted-foreground"
+              >
+                <span>{msg.manual.fields.audioCount}</span>
+                <HelpTip text={msg.manual.fields.audioCountTip} />
               </FieldLabel>
               <Input
                 id={`${idPrefix}audio_count`}
                 type="number"
+                className="bg-field-bg font-mono"
                 min={1}
                 max={10}
                 step={1}
@@ -236,18 +262,16 @@ export function TestSetupFields({
 
         {showAudioModel && (
           <Field>
-            <FieldLabel htmlFor={`${idPrefix}audio_model`} className="text-xs font-semibold text-muted-foreground">
-              <span>{t("音频用的模型", "Audio model")}</span>
-              <HelpTip
-                text={t(
-                  "一般和目标模型相同。",
-                  "Usually the same as the target model."
-                )}
-              />
+            <FieldLabel
+              htmlFor={`${idPrefix}audio_model`}
+              className="text-xs font-semibold text-muted-foreground"
+            >
+              <span>{msg.manual.fields.audioModel}</span>
+              <HelpTip text={msg.manual.fields.audioModelTip} />
             </FieldLabel>
             <Input
               id={`${idPrefix}audio_model`}
-              className="font-mono"
+              className="bg-field-bg font-mono"
               list={audioListId}
               value={value.audio_model}
               autoComplete="off"
@@ -259,9 +283,54 @@ export function TestSetupFields({
         )}
       </div>
 
-      <p className="text-xs text-muted-foreground" aria-live="polite">
-        {testNote(lang, normalizedForPreset, audioModels, budgetLimit, requestsToday)}
-      </p>
+      {/* Visual cost & quota tag strip (replaces verbose prose) */}
+      <div className="flex flex-wrap items-center gap-1.5" aria-live="polite">
+        {!cost.max ? (
+          <ToneBadge text={msg.manual.cost.disabled} tone="warning" dot />
+        ) : (
+          <>
+            <ToneBadge
+              text={fmtMsg(msg.manual.cost.reserveChip, {
+                base: cost.base,
+                max: cost.max,
+              })}
+              tone="neutral"
+              help={fmtMsg(msg.manual.cost.hoverDetail, {
+                base: cost.base,
+                max: cost.max,
+              })}
+            />
+            {cost.audio > 0 && (
+              <Badge variant="violet" className="font-mono text-[11px]">
+                {fmtMsg(msg.manual.cost.audioChip, { n: cost.audio })}
+              </Badge>
+            )}
+            {cost.rounds > 0 && (
+              <Badge variant="info" className="font-mono text-[11px]">
+                {fmtMsg(msg.manual.cost.fpChip, { r: cost.rounds })}
+              </Badge>
+            )}
+            {value.mode === "adaptive" && cost.audio > 0 && cost.rounds > 0 && (
+              <Badge variant="neutral" className="text-[11px]">
+                {msg.manual.cost.adaptiveChip}
+              </Badge>
+            )}
+            {cost.rounds > 0 && (
+              <Badge variant="neutral" className="font-mono text-[11px]">
+                {msg.manual.cost.replaceChip}
+              </Badge>
+            )}
+            {budgetLow && (
+              <ToneBadge
+                text={fmtMsg(msg.manual.cost.budgetLow, { left: remaining })}
+                tone="warning"
+                dot
+                help={msg.tips.budgetReset}
+              />
+            )}
+          </>
+        )}
+      </div>
 
       <datalist id={modelListId}>
         {bankSuggestions.map((item) => (

@@ -1,16 +1,20 @@
 import * as React from "react"
-import { PlayIcon, SearchIcon } from "lucide-react"
-
-import { Button } from "@/components/ui/button"
 import {
-  Card,
-  CardAction,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+  PlayIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  SlidersHorizontalIcon,
+  UsersIcon,
+} from "lucide-react"
+
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
 import {
   Select,
   SelectContent,
@@ -21,22 +25,35 @@ import {
 } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { AccountTable } from "@/components/sentinel/AccountTable"
+import { CollapsibleCard } from "@/components/sentinel/CollapsibleCard"
 import { GuardBanner } from "@/components/sentinel/GuardBanner"
 import { HelpTip } from "@/components/sentinel/HelpTip"
 import { JobsPanel } from "@/components/sentinel/JobsPanel"
-import { TestSetupFields, type EditableTest } from "@/components/sentinel/TestSetupFields"
+import {
+  TestSetupFields,
+  type EditableTest,
+} from "@/components/sentinel/TestSetupFields"
 import { useSentinel } from "@/context/sentinel-context"
-import { isFlagged, matchesAccountQuery, uniqueValues } from "@/lib/format"
+import {
+  isFlagged,
+  matchesAccountQuery,
+  testCalls,
+  uniqueValues,
+} from "@/lib/format"
+import { fmtMsg, labelOf, toneOf } from "@/lib/i18n"
 
 const ALL_SUBS_VALUE = "__all__"
 
 export function ManualPage() {
   const {
+    lang,
+    msg,
     accounts,
     config,
     busy,
     parallelLocked,
     changeConcurrency,
+    manualPreset,
     manualTest,
     setManualTest,
     manualTestTouched,
@@ -47,14 +64,27 @@ export function ManualPage() {
     setManualSelection,
     resetManualTest,
     runTest,
-    t,
   } = useSentinel()
 
   const [query, setQuery] = React.useState("")
-  const [statusFilter, setStatusFilter] = React.useState("all")
+  const [filterState, setFilterState] = React.useState<{
+    value: string
+    presetSeq: number
+  }>({ value: "all", presetSeq: 0 })
   const [subscriptionFilter, setSubscriptionFilter] = React.useState("")
   const [forceCustom, setForceCustom] = React.useState(false)
   const [draftTest, setDraftTest] = React.useState<EditableTest>(manualTest)
+
+  const statusFilter =
+    manualPreset &&
+    manualPreset.seq > filterState.presetSeq &&
+    manualPreset.filter
+      ? manualPreset.filter
+      : filterState.value
+
+  const setStatusFilter = (value: string) => {
+    setFilterState({ value, presetSeq: manualPreset?.seq ?? 0 })
+  }
 
   const currentDraft: EditableTest = manualTestTouched ? draftTest : manualTest
 
@@ -66,7 +96,9 @@ export function ManualPage() {
   const filteredAccounts = React.useMemo(() => {
     return accounts.filter((account) => {
       if (!matchesAccountQuery(account, query)) return false
-      if (subscriptionFilter && subscriptionFilter !== account.subscription) return false
+      if (subscriptionFilter && subscriptionFilter !== account.subscription) {
+        return false
+      }
       if (statusFilter === "selected") return manualSelection.has(account.id)
       if (statusFilter === "flagged") return isFlagged(account)
       if (statusFilter === "disabled") return account.disabled
@@ -123,25 +155,29 @@ export function ManualPage() {
   const countText =
     filteredAccounts.length === accounts.length
       ? String(filteredAccounts.length)
-      : `${filteredAccounts.length} / ${accounts.length}`
+      : `${filteredAccounts.length}/${accounts.length}`
+
+  const callsSummary = testCalls(manualTest, config.audio_models)
 
   return (
     <div className="flex flex-col gap-3.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[22px] font-bold tracking-tight">
-          {t("检测", "Check")}
-        </h1>
+        <h1 className="text-xl font-bold tracking-tight">{msg.manual.title}</h1>
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1">
             <span className="text-xs text-muted-foreground">
-              {t("并发账号", "Parallel accounts")}
+              {msg.manual.parallel}
             </span>
             <Select
               value={String(config.concurrency)}
               disabled={parallelLocked}
               onValueChange={(v) => void changeConcurrency(Number(v))}
             >
-              <SelectTrigger size="sm" className="w-18 bg-card" aria-label={t("并发账号", "Parallel accounts")}>
+              <SelectTrigger
+                size="sm"
+                className="h-6 w-14 border-0 bg-transparent px-1 font-mono shadow-none"
+                aria-label={msg.manual.parallel}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -154,12 +190,7 @@ export function ManualPage() {
                 </SelectGroup>
               </SelectContent>
             </Select>
-            <HelpTip
-              text={t(
-                "手动和计划共用此上限，选择后立即保存。任务运行或设置里有未保存的并发修改时不可更改。同一账号的请求按顺序执行。",
-                "Shared by manual and scheduled jobs. Saves immediately when idle and no parallelism change is pending in Settings. Samples within each account run in order."
-              )}
-            />
+            <HelpTip text={msg.tips.parallelDesc} />
           </div>
 
           <Button
@@ -172,7 +203,7 @@ export function ManualPage() {
               <PlayIcon data-icon="inline-start" />
             )}
             <span>
-              {t("开始检测", "Start")}
+              {msg.manual.start}
               {selectedCount > 0 ? ` (${selectedCount})` : ""}
             </span>
           </Button>
@@ -182,25 +213,44 @@ export function ManualPage() {
       <GuardBanner />
       <JobsPanel />
 
-      <Card>
-        <CardHeader className="items-center">
-          <CardTitle className="text-[15px]">{t("怎么查", "Method")}</CardTitle>
-          {manualTestTouched && (
-            <CardAction>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setForceCustom(false)
-                  resetManualTest()
-                }}
-              >
-                {t("恢复默认", "Use defaults")}
-              </Button>
-            </CardAction>
-          )}
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3">
+      {/* Collapsible Method Card */}
+      <CollapsibleCard
+        title={msg.manual.methodTitle}
+        icon={SlidersHorizontalIcon}
+        summary={
+          <>
+            <Badge variant={toneOf("mode", manualTest.mode)}>
+              {labelOf(lang, "mode", manualTest.mode)}
+            </Badge>
+            {manualTest.model && (
+              <Badge variant="neutral" className="font-mono">
+                {manualTest.model}
+              </Badge>
+            )}
+            {callsSummary.base > 0 && (
+              <Badge variant="neutral" className="font-mono">
+                {callsSummary.base}–{callsSummary.max}
+              </Badge>
+            )}
+          </>
+        }
+        action={
+          manualTestTouched ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setForceCustom(false)
+                resetManualTest()
+              }}
+            >
+              <RotateCcwIcon data-icon="inline-start" />
+              {msg.manual.useDefaults}
+            </Button>
+          ) : undefined
+        }
+      >
+        <div className="flex flex-col gap-3">
           <TestSetupFields
             scope="manual"
             value={currentDraft}
@@ -216,83 +266,36 @@ export function ManualPage() {
                 checked={manualApply}
                 onCheckedChange={(v) => setManualApply(v === true)}
               />
-              <span>
-                {t("把结果计入账号状态", "Count results toward account status")}
-              </span>
+              <span>{msg.manual.countTowardStatus}</span>
             </label>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </CollapsibleCard>
 
-      <Card className="pb-0">
-        <CardHeader className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2">
-            <CardTitle className="text-[15px]">
-              {t("选择账号", "Choose accounts")}
-            </CardTitle>
-            <span className="font-mono text-xs text-muted-foreground">
+      {/* Collapsible Accounts Picker Card */}
+      <CollapsibleCard
+        title={msg.manual.accountsTitle}
+        icon={UsersIcon}
+        flush
+        summary={
+          <>
+            <Badge variant="neutral" className="font-mono">
               {countText}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <InputGroup className="w-full bg-card sm:w-52">
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="search"
-                placeholder={t("搜索账号", "Search accounts")}
-                aria-label={t("搜索账号", "Search accounts")}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </InputGroup>
-
-            {subscriptions.length > 1 && (
-              <Select
-                value={subscriptionFilter || ALL_SUBS_VALUE}
-                onValueChange={(v) =>
-                  setSubscriptionFilter(v === ALL_SUBS_VALUE ? "" : v)
-                }
-              >
-                <SelectTrigger size="sm" className="bg-card" aria-label={t("订阅类型", "Plan")}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value={ALL_SUBS_VALUE}>
-                      {t("全部订阅", "All plans")}
-                    </SelectItem>
-                    {subscriptions.map((sub) => (
-                      <SelectItem key={sub} value={sub}>
-                        {sub}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
+            </Badge>
+            {selectedCount > 0 && (
+              <Badge variant="info" className="font-mono">
+                {fmtMsg("{label} {n}", {
+                  label: msg.manual.filters.selected,
+                  n: selectedCount,
+                })}
+              </Badge>
             )}
-
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger size="sm" className="bg-card" aria-label={t("筛选账号", "Filter accounts")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="all">{t("全部状态", "Any status")}</SelectItem>
-                  <SelectItem value="selected">{t("已选", "Selected")}</SelectItem>
-                  <SelectItem value="flagged">{t("需要关注", "Needs attention")}</SelectItem>
-                  <SelectItem value="unknown">{t("尚未确认", "Unconfirmed")}</SelectItem>
-                  <SelectItem value="healthy">{t("正常", "Healthy")}</SelectItem>
-                  <SelectItem value="disabled">{t("已停用", "Disabled")}</SelectItem>
-                  <SelectItem value="cooling">{t("冷却中", "Cooling")}</SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-
+          </>
+        }
+        action={
+          <>
             <Button size="sm" variant="outline" onClick={selectVisible}>
-              {t("全选", "Select all")}
+              {msg.manual.selectAll}
             </Button>
             <Button
               size="sm"
@@ -300,21 +303,96 @@ export function ManualPage() {
               disabled={selectedCount === 0}
               onClick={clearSelection}
             >
-              {t("清空", "Clear")}
+              {msg.app.actions.clear}
             </Button>
-          </div>
-        </CardHeader>
+          </>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface-subtle px-4 py-2.5">
+          <InputGroup className="w-full bg-card sm:w-56">
+            <InputGroupAddon>
+              <SearchIcon />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              placeholder={msg.manual.searchPlaceholder}
+              aria-label={msg.manual.searchPlaceholder}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </InputGroup>
 
-        <CardContent className="px-0">
-          <AccountTable
-            mode="manual"
-            accounts={filteredAccounts}
-            totalAccounts={accounts.length}
-            selectedIds={manualSelection}
-            onToggleSelect={handleToggleSelect}
-          />
-        </CardContent>
-      </Card>
+          {subscriptions.length > 1 && (
+            <Select
+              value={subscriptionFilter || ALL_SUBS_VALUE}
+              onValueChange={(v) =>
+                setSubscriptionFilter(v === ALL_SUBS_VALUE ? "" : v)
+              }
+            >
+              <SelectTrigger
+                size="sm"
+                className="bg-card"
+                aria-label={msg.manual.allPlans}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value={ALL_SUBS_VALUE}>
+                    {msg.manual.allPlans}
+                  </SelectItem>
+                  {subscriptions.map((sub) => (
+                    <SelectItem key={sub} value={sub}>
+                      {sub}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          )}
+
+          <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <SelectTrigger
+              size="sm"
+              className="bg-card"
+              aria-label={msg.manual.filters.all}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="all">{msg.manual.filters.all}</SelectItem>
+                <SelectItem value="selected">
+                  {msg.manual.filters.selected}
+                </SelectItem>
+                <SelectItem value="flagged">
+                  {msg.manual.filters.flagged}
+                </SelectItem>
+                <SelectItem value="unknown">
+                  {msg.manual.filters.unknown}
+                </SelectItem>
+                <SelectItem value="healthy">
+                  {msg.manual.filters.healthy}
+                </SelectItem>
+                <SelectItem value="disabled">
+                  {msg.manual.filters.disabled}
+                </SelectItem>
+                <SelectItem value="cooling">
+                  {msg.manual.filters.cooling}
+                </SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
+
+        <AccountTable
+          mode="manual"
+          accounts={filteredAccounts}
+          totalAccounts={accounts.length}
+          selectedIds={manualSelection}
+          onToggleSelect={handleToggleSelect}
+        />
+      </CollapsibleCard>
     </div>
   )
 }

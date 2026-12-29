@@ -2,6 +2,7 @@ import * as React from "react"
 import { LogInIcon } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -18,11 +19,12 @@ import { Spinner } from "@/components/ui/spinner"
 import { ToneBadge } from "@/components/sentinel/StatusBadge"
 import { useSentinel } from "@/context/sentinel-context"
 import { endpointLabel } from "@/lib/api"
-import { envHint } from "@/lib/i18n"
+import { envHint, fmtMsg } from "@/lib/i18n"
 
 function ConnectionDialogBody() {
   const {
     lang,
+    msg,
     setConnDialogOpen,
     keySource,
     connected,
@@ -33,36 +35,35 @@ function ConnectionDialogBody() {
     models,
     canPatch,
     loginWithKey,
-    t,
   } = useSentinel()
 
   const [keyValue, setKeyValue] = React.useState("")
   const [error, setError] = React.useState("")
 
-  const connText = connecting
-    ? t("正在连接…", "Connecting…")
+  const connStatus = connecting
+    ? ({ text: msg.app.conn.connecting, tone: "info" } as const)
     : connected
-      ? t("已连接", "Connected")
+      ? ({ text: msg.app.conn.connected, tone: "success" } as const)
       : needsAuth
-        ? t("需要管理密钥", "Key required")
-        : t("未连接", "Not connected")
+        ? ({ text: msg.app.conn.keyRequired, tone: "warning" } as const)
+        : ({ text: msg.app.conn.disconnected, tone: "danger" } as const)
 
   const keyPlaceholder =
     keySource === "panel"
-      ? t("已从 CPAMC 读取密钥；输入新密钥可覆盖", "Using the CPAMC key; enter a new key to override")
-      : t("输入管理密钥", "Enter the management key")
+      ? msg.app.conn.keyPlaceholderPanel
+      : msg.app.conn.keyPlaceholderManual
 
   const handleSubmit = async (ev: React.FormEvent) => {
     ev.preventDefault()
     const trimmed = keyValue.trim()
     if (!trimmed) {
-      setError(t("请输入新的管理密钥。", "Enter the new management key."))
+      setError(msg.app.conn.enterNewKey)
       return
     }
     setError("")
     const ok = await loginWithKey(trimmed)
     if (!ok) {
-      setError(t("管理密钥无效或连接失败。", "The management key is invalid or connection failed."))
+      setError(msg.app.conn.invalidOrFailed)
     }
   }
 
@@ -70,32 +71,41 @@ function ConnectionDialogBody() {
     <>
       <dl className="grid gap-2.5 text-xs">
         <div className="grid grid-cols-1 gap-1 sm:grid-cols-[96px_1fr] sm:items-baseline">
-          <dt className="text-muted-foreground">{t("接口", "Endpoint")}</dt>
+          <dt className="text-muted-foreground">{msg.app.conn.endpoint}</dt>
           <dd className="font-mono break-all">
             {endpointLabel()}
-            {transport.mode === "v8" ? ` · generation ${transport.generation}` : ""}
-          </dd>
-        </div>
-        <div className="grid grid-cols-1 gap-1 sm:grid-cols-[96px_1fr] sm:items-baseline">
-          <dt className="text-muted-foreground">{t("状态", "Status")}</dt>
-          <dd>{connText}</dd>
-        </div>
-        <div className="grid grid-cols-1 gap-1 sm:grid-cols-[96px_1fr] sm:items-baseline">
-          <dt className="text-muted-foreground">{t("参考库", "Reference bank")}</dt>
-          <dd>
-            {version ? `v${version} · ` : ""}
-            {models.length} {t("个模型", "models")}
+            {transport.mode === "v8" ? ` · gen ${transport.generation}` : ""}
           </dd>
         </div>
         <div className="grid grid-cols-1 gap-1 sm:grid-cols-[96px_1fr] sm:items-center">
-          <dt className="text-muted-foreground">{t("自动处理", "Automatic handling")}</dt>
+          <dt className="text-muted-foreground">{msg.app.conn.status}</dt>
+          <dd>
+            <ToneBadge text={connStatus.text} tone={connStatus.tone} dot />
+          </dd>
+        </div>
+        <div className="grid grid-cols-1 gap-1 sm:grid-cols-[96px_1fr] sm:items-center">
+          <dt className="text-muted-foreground">{msg.app.conn.bank}</dt>
+          <dd className="flex flex-wrap items-center gap-1.5">
+            {version && (
+              <Badge variant="neutral" className="font-mono">
+                {version}
+              </Badge>
+            )}
+            <Badge variant="neutral" className="font-mono">
+              {fmtMsg(msg.app.conn.modelsCount, { count: models.length })}
+            </Badge>
+          </dd>
+        </div>
+        <div className="grid grid-cols-1 gap-1 sm:grid-cols-[96px_1fr] sm:items-center">
+          <dt className="text-muted-foreground">{msg.app.conn.autoHandling}</dt>
           <dd>
             {canPatch ? (
-              <ToneBadge text={t("可用", "Available")} tone="success" />
+              <ToneBadge text={msg.app.conn.available} tone="success" dot />
             ) : (
               <ToneBadge
-                text={t("未配置", "Not configured")}
+                text={msg.app.conn.notConfigured}
                 tone="neutral"
+                dot
                 help={envHint(lang)}
               />
             )}
@@ -105,12 +115,14 @@ function ConnectionDialogBody() {
 
       <Separator />
 
-      <form onSubmit={(ev) => void handleSubmit(ev)} className="flex flex-col gap-3" noValidate>
+      <form
+        onSubmit={(ev) => void handleSubmit(ev)}
+        className="flex flex-col gap-3"
+        noValidate
+      >
         <FieldGroup>
           <Field data-invalid={Boolean(error) || undefined}>
-            <FieldLabel htmlFor="connKey">
-              {t("CPA 管理密钥", "CPA management key")}
-            </FieldLabel>
+            <FieldLabel htmlFor="connKey">{msg.app.conn.keyLabel}</FieldLabel>
             <Input
               id="connKey"
               type="password"
@@ -135,7 +147,7 @@ function ConnectionDialogBody() {
             variant="outline"
             onClick={() => setConnDialogOpen(false)}
           >
-            {t("取消", "Cancel")}
+            {msg.app.actions.cancel}
           </Button>
           <Button type="submit" disabled={connecting}>
             {connecting ? (
@@ -143,7 +155,7 @@ function ConnectionDialogBody() {
             ) : (
               <LogInIcon data-icon="inline-start" />
             )}
-            {t("重新连接", "Reconnect")}
+            {msg.app.conn.reconnect}
           </Button>
         </DialogFooter>
       </form>
@@ -152,15 +164,15 @@ function ConnectionDialogBody() {
 }
 
 export function ConnectionDialog() {
-  const { connDialogOpen, setConnDialogOpen, t } = useSentinel()
+  const { msg, connDialogOpen, setConnDialogOpen } = useSentinel()
 
   return (
     <Dialog open={connDialogOpen} onOpenChange={setConnDialogOpen}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{t("连接设置", "Connection")}</DialogTitle>
+          <DialogTitle>{msg.app.conn.title}</DialogTitle>
           <DialogDescription className="sr-only">
-            {t("查看 CPA 接口状态并重新连接", "View CPA endpoint status and reconnect")}
+            {msg.app.conn.desc}
           </DialogDescription>
         </DialogHeader>
         {connDialogOpen && <ConnectionDialogBody />}

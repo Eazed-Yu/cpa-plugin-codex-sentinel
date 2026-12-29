@@ -16,17 +16,17 @@ import { Spinner } from "@/components/ui/spinner"
 import { useSentinel } from "@/context/sentinel-context"
 
 export function LoginView() {
-  const { connecting, loginError, authError, loginWithKey, t } = useSentinel()
+  const { msg, connecting, loginError, authError, loginWithKey } = useSentinel()
   const [keyValue, setKeyValue] = React.useState("")
   const [localError, setLocalError] = React.useState("")
 
   if (connecting) {
     return (
-      <div className="flex justify-center py-8">
+      <div className="flex justify-center py-10">
         <Card className="w-full max-w-md">
           <CardContent className="flex items-center gap-3 py-2 text-xs text-muted-foreground">
             <Spinner />
-            <p>{t("正在连接 CPA 管理接口…", "Connecting to the CPA management API…")}</p>
+            <p>{msg.app.login.connecting}</p>
           </CardContent>
         </Card>
       </div>
@@ -39,7 +39,7 @@ export function LoginView() {
     ev.preventDefault()
     const trimmed = keyValue.trim()
     if (!trimmed) {
-      setLocalError(t("请输入管理密钥。", "Enter the management key."))
+      setLocalError(msg.app.login.emptyKey)
       return
     }
     setLocalError("")
@@ -47,21 +47,16 @@ export function LoginView() {
   }
 
   return (
-    <div className="flex justify-center py-7">
-      <Card className="w-full max-w-lg">
+    <div className="flex justify-center py-8">
+      <Card className="w-full max-w-md">
         <CardHeader className="gap-2">
-          <div className="grid size-11 place-items-center rounded-xl bg-info-soft text-info-foreground">
-            <ShieldCheckIcon className="size-6" />
+          <div className="grid size-10 place-items-center rounded-xl border border-info-border bg-info-soft text-info-foreground">
+            <ShieldCheckIcon className="size-5" />
           </div>
-          <CardTitle className="text-xl font-bold">
-            {t("连接 CPA", "Connect to CPA")}
+          <CardTitle className="text-lg font-bold tracking-tight">
+            {msg.app.login.title}
           </CardTitle>
-          <CardDescription>
-            {t(
-              "在 CPAMC 登录时勾选“记住密码”可自动连接。",
-              "Sign in to CPAMC with “Remember password” to connect automatically."
-            )}
-          </CardDescription>
+          <CardDescription>{msg.app.login.lead}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           {message && (
@@ -79,14 +74,14 @@ export function LoginView() {
             <FieldGroup>
               <Field data-invalid={Boolean(message) || undefined}>
                 <FieldLabel htmlFor="loginKey">
-                  {t("CPA 管理密钥", "CPA management key")}
+                  {msg.app.login.keyLabel}
                 </FieldLabel>
                 <Input
                   id="loginKey"
                   type="password"
                   autoComplete="off"
                   autoFocus
-                  placeholder={t("输入管理密钥", "Enter the management key")}
+                  placeholder={msg.app.login.keyPlaceholder}
                   value={keyValue}
                   aria-invalid={Boolean(message) || undefined}
                   onChange={(e) => setKeyValue(e.target.value)}
@@ -96,16 +91,11 @@ export function LoginView() {
 
             <Button type="submit" className="w-full">
               <LogInIcon data-icon="inline-start" />
-              {t("连接", "Connect")}
+              {msg.app.login.submit}
             </Button>
           </form>
 
-          <p className="text-xs text-muted-foreground">
-            {t(
-              "密钥只在当前页面使用，不会保存。",
-              "The key is used on this page only and never saved."
-            )}
-          </p>
+          <p className="text-xs text-muted-foreground">{msg.app.login.hint}</p>
         </CardContent>
       </Card>
     </div>

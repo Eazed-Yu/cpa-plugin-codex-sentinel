@@ -1,4 +1,5 @@
 import * as React from "react"
+import { cn } from "cn"
 import { ChevronDownIcon } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -33,7 +34,10 @@ import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { AccountPicker } from "@/components/sentinel/AccountPicker"
 import { HelpTip } from "@/components/sentinel/HelpTip"
-import { TestSetupFields, type EditableTest } from "@/components/sentinel/TestSetupFields"
+import {
+  TestSetupFields,
+  type EditableTest,
+} from "@/components/sentinel/TestSetupFields"
 import { useSentinel } from "@/context/sentinel-context"
 import { AuthError } from "@/lib/api"
 import {
@@ -74,16 +78,24 @@ interface PlanDraft {
   last_success: number
 }
 
-function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: boolean }) {
+function PlanEditorForm({
+  initialPlan,
+  isNew,
+}: {
+  initialPlan: Plan
+  isNew: boolean
+}) {
   const {
     lang,
+    msg,
     closePlanEditor,
     accounts,
     config,
     savePlan,
     handleAuthLost,
-    t,
   } = useSentinel()
+
+  const ed = msg.schedule.editor
 
   const [draft, setDraft] = React.useState<PlanDraft>(initialPlan)
   const [timing, setTiming] = React.useState<string>(() =>
@@ -179,12 +191,12 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
 
           <FieldGroup className="gap-4">
             <Field>
-              <FieldLabel htmlFor="plan-name">{t("名称", "Name")}</FieldLabel>
+              <FieldLabel htmlFor="plan-name">{ed.name}</FieldLabel>
               <Input
                 id="plan-name"
                 maxLength={150}
                 autoFocus
-                placeholder={t("例如：每日体检", "e.g. Daily check")}
+                placeholder={ed.namePlaceholder}
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               />
@@ -194,9 +206,7 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
           <Separator />
 
           <section className="flex flex-col gap-3">
-            <h3 className="text-[13px] font-semibold">
-              {t("多久查一次", "How often")}
-            </h3>
+            <h3 className="text-[13px] font-semibold">{ed.howOften}</h3>
             <ToggleGroup
               type="single"
               variant="outline"
@@ -207,38 +217,44 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
                 setTiming(value)
                 setDraft((prev) => {
                   const nextDaily = value === "daily" ? prev.daily || "09:00" : ""
-                  const nextInterval = Number(value) ? Number(value) : prev.interval
+                  const nextInterval = Number(value)
+                    ? Number(value)
+                    : prev.interval
                   return { ...prev, daily: nextDaily, interval: nextInterval }
                 })
               }}
-              aria-label={t("多久查一次", "How often")}
+              aria-label={ed.howOften}
             >
-              <ToggleGroupItem value="daily">{t("每天定时", "Daily")}</ToggleGroupItem>
-              <ToggleGroupItem value="120">{t("2 小时", "2 h")}</ToggleGroupItem>
-              <ToggleGroupItem value="360">{t("6 小时", "6 h")}</ToggleGroupItem>
-              <ToggleGroupItem value="720">{t("12 小时", "12 h")}</ToggleGroupItem>
-              <ToggleGroupItem value="custom">{t("自定义", "Custom")}</ToggleGroupItem>
+              <ToggleGroupItem value="daily">{ed.daily}</ToggleGroupItem>
+              <ToggleGroupItem value="120">{ed.h2}</ToggleGroupItem>
+              <ToggleGroupItem value="360">{ed.h6}</ToggleGroupItem>
+              <ToggleGroupItem value="720">{ed.h12}</ToggleGroupItem>
+              <ToggleGroupItem value="custom">{ed.custom}</ToggleGroupItem>
             </ToggleGroup>
 
             {timing === "daily" && (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field>
-                  <FieldLabel htmlFor="plan-daily">{t("时间", "Time")}</FieldLabel>
+                  <FieldLabel htmlFor="plan-daily">{ed.time}</FieldLabel>
                   <Input
                     id="plan-daily"
                     type="time"
                     value={draft.daily}
-                    onChange={(e) => setDraft({ ...draft, daily: e.target.value })}
+                    onChange={(e) =>
+                      setDraft({ ...draft, daily: e.target.value })
+                    }
                   />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="plan-zone">{t("时区", "Time zone")}</FieldLabel>
+                  <FieldLabel htmlFor="plan-zone">{ed.zone}</FieldLabel>
                   <Input
                     id="plan-zone"
                     list="dl-zones"
                     autoComplete="off"
                     value={draft.zone}
-                    onChange={(e) => setDraft({ ...draft, zone: e.target.value })}
+                    onChange={(e) =>
+                      setDraft({ ...draft, zone: e.target.value })
+                    }
                   />
                 </Field>
               </div>
@@ -248,7 +264,7 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field>
                   <FieldLabel htmlFor="plan-interval">
-                    {t("间隔（分钟）", "Interval (min)")}
+                    {ed.intervalMin}
                   </FieldLabel>
                   <Input
                     id="plan-interval"
@@ -259,7 +275,8 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
                     onChange={(e) =>
                       setDraft({
                         ...draft,
-                        interval: e.target.value === "" ? "" : Number(e.target.value),
+                        interval:
+                          e.target.value === "" ? "" : Number(e.target.value),
                       })
                     }
                   />
@@ -271,9 +288,7 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
           <Separator />
 
           <section className="flex flex-col gap-3">
-            <h3 className="text-[13px] font-semibold">
-              {t("查哪些账号", "Accounts")}
-            </h3>
+            <h3 className="text-[13px] font-semibold">{ed.accounts}</h3>
             <ToggleGroup
               type="single"
               variant="outline"
@@ -282,16 +297,16 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
               onValueChange={(value) => {
                 if (value === "all" || value === "some") setPickMode(value)
               }}
-              aria-label={t("查哪些账号", "Accounts")}
+              aria-label={ed.accounts}
             >
-              <ToggleGroupItem value="all">{t("全部", "All")}</ToggleGroupItem>
-              <ToggleGroupItem value="some">{t("指定账号", "Choose")}</ToggleGroupItem>
+              <ToggleGroupItem value="all">{ed.all}</ToggleGroupItem>
+              <ToggleGroupItem value="some">{ed.choose}</ToggleGroupItem>
             </ToggleGroup>
 
             {pickMode === "some" && (
               <AccountPicker
                 id="picker-plan-include-search"
-                label={t("选择账号", "Choose accounts")}
+                label={ed.chooseAccounts}
                 selected={draft.include}
                 onChange={(include) => setDraft({ ...draft, include })}
               />
@@ -301,7 +316,7 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
           <Separator />
 
           <section className="flex flex-col gap-3">
-            <h3 className="text-[13px] font-semibold">{t("怎么查", "Method")}</h3>
+            <h3 className="text-[13px] font-semibold">{ed.method}</h3>
             <TestSetupFields
               scope="plan"
               value={draft.test}
@@ -321,9 +336,12 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
                 type="button"
                 className="flex w-full items-center justify-between py-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
               >
-                <span>{t("更多选项", "More options")}</span>
+                <span>{ed.moreOptions}</span>
                 <ChevronDownIcon
-                  className={`size-4 transition-transform ${moreOpen ? "rotate-180" : ""}`}
+                  className={cn(
+                    "size-4 transition-transform",
+                    moreOpen && "rotate-180"
+                  )}
                 />
               </button>
             </CollapsibleTrigger>
@@ -331,15 +349,8 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Field>
                   <FieldLabel htmlFor="plan-retest">
-                    <span>
-                      {t("异常账号复查间隔（分钟）", "Recheck abnormal after (min)")}
-                    </span>
-                    <HelpTip
-                      text={t(
-                        "异常的账号会更勤地复查，好尽快确认或恢复。",
-                        "Abnormal accounts are rechecked sooner to confirm or recover."
-                      )}
-                    />
+                    <span>{ed.retest}</span>
+                    <HelpTip text={ed.retestTip} />
                   </FieldLabel>
                   <Input
                     id="plan-retest"
@@ -350,7 +361,8 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
                     onChange={(e) =>
                       setDraft({
                         ...draft,
-                        retest: e.target.value === "" ? "" : Number(e.target.value),
+                        retest:
+                          e.target.value === "" ? "" : Number(e.target.value),
                       })
                     }
                   />
@@ -358,13 +370,8 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
 
                 <Field>
                   <FieldLabel htmlFor="plan-jitter">
-                    <span>{t("随机推迟（%）", "Random delay (%)")}</span>
-                    <HelpTip
-                      text={t(
-                        "让每次时间不完全一样，0–50。",
-                        "Varies the start time a little, 0–50."
-                      )}
-                    />
+                    <span>{ed.jitter}</span>
+                    <HelpTip text={ed.jitterTip} />
                   </FieldLabel>
                   <Input
                     id="plan-jitter"
@@ -376,7 +383,8 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
                     onChange={(e) =>
                       setDraft({
                         ...draft,
-                        jitter: e.target.value === "" ? "" : Number(e.target.value),
+                        jitter:
+                          e.target.value === "" ? "" : Number(e.target.value),
                       })
                     }
                   />
@@ -384,13 +392,8 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
 
                 <Field>
                   <FieldLabel htmlFor="plan-missed">
-                    <span>{t("错过时", "If missed")}</span>
-                    <HelpTip
-                      text={t(
-                        "例如当时 CPA 没有运行。",
-                        "For example when CPA was not running."
-                      )}
-                    />
+                    <span>{ed.missed}</span>
+                    <HelpTip text={ed.missedTip} />
                   </FieldLabel>
                   <Select
                     value={draft.missed}
@@ -415,13 +418,13 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
 
                 <Field>
                   <FieldLabel htmlFor="plan-subscription">
-                    {t("只查这种订阅", "Only this plan type")}
+                    {ed.subscription}
                   </FieldLabel>
                   <Input
                     id="plan-subscription"
                     list="dl-subscriptions"
                     autoComplete="off"
-                    placeholder={t("不限", "Any")}
+                    placeholder={ed.any}
                     value={draft.subscription}
                     onChange={(e) =>
                       setDraft({ ...draft, subscription: e.target.value })
@@ -432,7 +435,7 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
 
               <AccountPicker
                 id="picker-plan-exclude-search"
-                label={t("不检查的账号", "Never check")}
+                label={ed.excludeAccounts}
                 selected={draft.exclude}
                 onChange={(exclude) => setDraft({ ...draft, exclude })}
               />
@@ -457,17 +460,19 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
           <Switch
             id="plan-enabled"
             checked={draft.enabled}
-            onCheckedChange={(checked) => setDraft({ ...draft, enabled: checked })}
+            onCheckedChange={(checked) =>
+              setDraft({ ...draft, enabled: checked })
+            }
           />
-          <span>{t("保存后启用", "Enable after saving")}</span>
+          <span>{ed.enableAfterSave}</span>
         </label>
         <div className="flex items-center gap-2">
           <Button type="button" variant="outline" onClick={closePlanEditor}>
-            {t("取消", "Cancel")}
+            {msg.app.actions.cancel}
           </Button>
           <Button type="submit" disabled={saving}>
             {saving && <Spinner data-icon="inline-start" />}
-            {saving ? t("保存中…", "Saving…") : t("保存", "Save")}
+            {saving ? msg.app.actions.saving : msg.app.actions.save}
           </Button>
         </div>
       </DialogFooter>
@@ -476,7 +481,7 @@ function PlanEditorForm({ initialPlan, isNew }: { initialPlan: Plan; isNew: bool
 }
 
 export function PlanEditorDialog() {
-  const { lang, planEditor, closePlanEditor, plans, config, t } = useSentinel()
+  const { msg, planEditor, closePlanEditor, plans, config } = useSentinel()
 
   const resolvedPlan = React.useMemo<Plan | null>(() => {
     if (!planEditor.open) return null
@@ -508,13 +513,20 @@ export function PlanEditorDialog() {
       next = {
         ...next,
         ...tpl.plan,
-        name: lang === "en" ? tpl.en[0] : tpl.zh[0],
+        name: msg.schedule.templates[tpl.key].title,
         enabled: true,
         test: { ...next.test, ...TEST_PRESETS[tpl.preset] },
       }
     }
     return next
-  }, [planEditor.open, planEditor.planId, planEditor.templateKey, plans, config.test, lang])
+  }, [
+    planEditor.open,
+    planEditor.planId,
+    planEditor.templateKey,
+    plans,
+    config.test,
+    msg.schedule.templates,
+  ])
 
   const isNew = !planEditor.planId
   const editorKey = `${planEditor.planId || "new"}-${planEditor.templateKey || "blank"}`
@@ -529,13 +541,10 @@ export function PlanEditorDialog() {
       <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
         <DialogHeader className="border-b border-border px-5 py-4">
           <DialogTitle>
-            {isNew ? t("新建计划", "New plan") : t("编辑计划", "Edit plan")}
+            {isNew ? msg.schedule.editor.newTitle : msg.schedule.editor.editTitle}
           </DialogTitle>
           <DialogDescription className="sr-only">
-            {t(
-              "配置定时巡检计划的频率、账号范围和检测方式",
-              "Configure schedule timing, accounts and check method"
-            )}
+            {msg.schedule.templatesTip}
           </DialogDescription>
         </DialogHeader>
 

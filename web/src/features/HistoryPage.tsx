@@ -3,22 +3,22 @@ import { cn } from "cn"
 import {
   ActivityIcon,
   AlertCircleIcon,
+  BarChart3Icon,
   ChevronDownIcon,
   DownloadIcon,
+  FilterIcon,
   HistoryIcon,
+  ListIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  Trash2Icon,
+  XIcon,
 } from "lucide-react"
 import { toast } from "sonner"
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import {
   Collapsible,
   CollapsibleContent,
@@ -50,9 +50,15 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { ResultBadge, ToneBadge } from "@/components/sentinel/StatusBadge"
+import { CollapsibleCard } from "@/components/sentinel/CollapsibleCard"
+import {
+  ConfidenceBar,
+  EnumBadge,
+  ResultBadge,
+  ToneBadge,
+} from "@/components/sentinel/StatusBadge"
+import { useSentinel, type HistoryPreset } from "@/context/sentinel-context"
 import { TrendChart } from "@/components/sentinel/TrendChart"
-import { useSentinel } from "@/context/sentinel-context"
 import { AuthError } from "@/lib/api"
 import {
   CSV_COLUMNS,
@@ -62,13 +68,15 @@ import {
   downloadFile,
   exportStamp,
   fingerprintLabel,
+  fmtPercent,
   fmtTime,
   inProgress,
   int,
   isScreened,
   parseDateTimeInput,
+  trendTotals,
 } from "@/lib/format"
-import { checkError, labelOf } from "@/lib/i18n"
+import { checkError, fmtMsg } from "@/lib/i18n"
 import type { HistoryResponse, Result, TrendResponse, TrendRow } from "@/types/api"
 
 const ALL_ACCOUNTS_VALUE = "__all__"
@@ -82,28 +90,48 @@ interface FilterState {
   offset: number
 }
 
+function presetToFilters(preset: HistoryPreset, limit: number): FilterState {
+  return {
+    from: "",
+    to: "",
+    account: preset.account || "",
+    job: preset.job || "",
+    limit,
+    offset: 0,
+  }
+}
+
 export function HistoryPage() {
   const {
     lang,
+    msg,
     accounts,
     acctLabel,
     apiCall,
     handleAuthLost,
     confirm,
     loadState,
+    openAccountDrawer,
     openDetail,
     historyEpoch,
-    t,
+    historyPreset,
   } = useSentinel()
 
-  const [filters, setFilters] = React.useState<FilterState>({
-    from: "",
-    to: "",
-    account: "",
-    job: "",
-    limit: 100,
-    offset: 0,
-  })
+  const [filterRecord, setFilterRecord] = React.useState<{
+    state: FilterState
+    presetSeq: number
+  }>(() => ({
+    state: historyPreset
+      ? presetToFilters(historyPreset, 100)
+      : { from: "", to: "", account: "", job: "", limit: 100, offset: 0 },
+    presetSeq: historyPreset?.seq ?? 0,
+  }))
+
+  const filters: FilterState =
+    historyPreset && historyPreset.seq > filterRecord.presetSeq
+      ? presetToFilters(historyPreset, filterRecord.state.limit)
+      : filterRecord.state
+
   const [moreOpen, setMoreOpen] = React.useState(false)
   const [rows, setRows] = React.useState<Result[]>([])
   const [total, setTotal] = React.useState(0)
@@ -116,23 +144,37 @@ export function HistoryPage() {
   const [clearing, setClearing] = React.useState(false)
 
   const filtersRef = React.useRef(filters)
+  const historyPresetRef = React.useRef(historyPreset)
   React.useEffect(() => {
     filtersRef.current = filters
-  }, [filters])
+    historyPresetRef.current = historyPreset
+  })
+
+  const setFilters = React.useCallback(
+    (updater: FilterState | ((prev: FilterState) => FilterState)) => {
+      const activeSeq = historyPresetRef.current?.seq ?? 0
+      setFilterRecord((prev) => {
+        const base =
+          historyPresetRef.current &&
+          historyPresetRef.current.seq > prev.presetSeq
+            ? presetToFilters(historyPresetRef.current, prev.state.limit)
+            : prev.state
+        const next = typeof updater === "function" ? updater(base) : updater
+        return { state: next, presetSeq: activeSeq }
+      })
+    },
+    []
+  )
 
   const buildPayload = React.useCallback(
     (f: FilterState, includePaging: boolean): Record<string, unknown> => {
       const from = parseDateTimeInput(f.from)
       const to = parseDateTimeInput(f.to)
       if (Number.isNaN(from) || Number.isNaN(to)) {
-        throw new Error(
-          t("时间格式无效，请重新选择时间。", "Invalid time format. Pick the times again.")
-        )
+        throw new Error(msg.validation.invalidTimeFormat)
       }
       if (from && to && from > to) {
-        throw new Error(
-          t("开始时间不能晚于结束时间。", "From cannot be later than To.")
-        )
+        throw new Error(msg.validation.fromAfterTo)
       }
       const payload: Record<string, unknown> = {}
       if (from) payload.from = from
@@ -145,7 +187,7 @@ export function HistoryPage() {
       }
       return payload
     },
-    [t]
+    [msg.validation.fromAfterTo, msg.validation.invalidTimeFormat]
   )
 
   const query = React.useCallback(
@@ -191,11 +233,7 @@ export function HistoryPage() {
             handleAuthLost(err.message)
             return
           }
-          setError(
-            err instanceof Error
-              ? err.message
-              : t("加载历史失败。", "Failed to load history.")
-          )
+          setError(err instanceof Error ? err.message : msg.history.loadFailed)
         }
 
         if (trendRes.status === "fulfilled") {
@@ -206,23 +244,20 @@ export function HistoryPage() {
             handleAuthLost(err.message)
             return
           }
-          setTrendError(
-            err instanceof Error
-              ? err.message
-              : t("加载趋势失败。", "Failed to load trend.")
-          )
+          setTrendError(err instanceof Error ? err.message : msg.history.loadFailed)
         }
       }
 
       await execute(override ?? filtersRef.current)
     },
-    [apiCall, buildPayload, handleAuthLost, t]
+    [apiCall, buildPayload, handleAuthLost, msg.history.loadFailed, setFilters]
   )
 
-  // Load on mount and when jobs complete (historyEpoch bumps)
+  // Query on mount, job completion, or incoming deep-link preset
+  const presetSeq = historyPreset?.seq ?? 0
   React.useEffect(() => {
     void query()
-  }, [historyEpoch, query])
+  }, [historyEpoch, presetSeq, query])
 
   const applyQuickRange = React.useCallback(
     (days: number) => {
@@ -239,15 +274,11 @@ export function HistoryPage() {
       setFilters(next)
       void query(next)
     },
-    [query]
+    [query, setFilters]
   )
 
-  const handleAccountSelect = (value: string) => {
-    const next: FilterState = {
-      ...filters,
-      account: value === ALL_ACCOUNTS_VALUE ? "" : value,
-      offset: 0,
-    }
+  const patchAndQuery = (patch: Partial<FilterState>) => {
+    const next: FilterState = { ...filters, ...patch, offset: 0 }
     setFilters(next)
     void query(next)
   }
@@ -334,15 +365,13 @@ export function HistoryPage() {
           "text/csv;charset=utf-8"
         )
       }
-      toast.success(
-        t(`已导出 ${collected.length} 条记录`, `Exported ${collected.length} results`)
-      )
+      toast.success(fmtMsg(msg.history.exported, { count: collected.length }))
     } catch (err) {
       if (err instanceof AuthError) {
         handleAuthLost(err.message)
         return
       }
-      toast.error(err instanceof Error ? err.message : t("导出失败", "Export failed"))
+      toast.error(err instanceof Error ? err.message : msg.history.exportFailed)
     } finally {
       setExporting(false)
     }
@@ -352,9 +381,7 @@ export function HistoryPage() {
     if (clearing) return
     if (!filters.from || !filters.to) {
       setMoreOpen(true)
-      toast.error(
-        t("请先选好开始时间和结束时间。", "Clearing requires both From and To.")
-      )
+      toast.error(msg.history.clearNeedRange)
       requestAnimationFrame(() =>
         document.getElementById(!filters.from ? "hist-from" : "hist-to")?.focus()
       )
@@ -363,20 +390,20 @@ export function HistoryPage() {
     const from = parseDateTimeInput(filters.from)
     const to = parseDateTimeInput(filters.to)
     if (Number.isNaN(from) || Number.isNaN(to)) {
-      toast.error(t("时间格式无效。", "Invalid time format."))
+      toast.error(msg.validation.invalidTimeFormat)
       return
     }
     if (from > to) {
-      toast.error(t("开始时间不能晚于结束时间。", "From cannot be later than To."))
+      toast.error(msg.validation.fromAfterTo)
       return
     }
     const ok = await confirm({
-      title: t("清空历史范围", "Clear history range"),
-      message: t(
-        `将永久删除 ${fmtTime(lang, from)} 至 ${fmtTime(lang, to)} 之间的检测结果与样本，无法撤销。`,
-        `Permanently delete every result and sample between ${fmtTime(lang, from)} and ${fmtTime(lang, to)}. This cannot be undone.`
-      ),
-      confirmLabel: t("确认清空", "Clear"),
+      title: msg.history.clearTitle,
+      message: fmtMsg(msg.history.clearConfirm, {
+        from: fmtTime(lang, from),
+        to: fmtTime(lang, to),
+      }),
+      confirmLabel: msg.history.clearBtn,
       danger: true,
     })
     if (!ok) return
@@ -386,16 +413,14 @@ export function HistoryPage() {
       const resetOffset = { ...filters, offset: 0 }
       setFilters(resetOffset)
       await loadState({ silent: true })
-      toast.success(
-        t("已清空指定范围的历史记录", "History cleared for the selected range")
-      )
+      toast.success(msg.history.cleared)
       await query(resetOffset)
     } catch (err) {
       if (err instanceof AuthError) {
         handleAuthLost(err.message)
         return
       }
-      toast.error(err instanceof Error ? err.message : t("清空失败", "Clear failed"))
+      toast.error(err instanceof Error ? err.message : msg.history.clearFailed)
     } finally {
       setClearing(false)
     }
@@ -407,332 +432,476 @@ export function HistoryPage() {
   const hasNext = filters.offset + rows.length < total
   const unknownAccountSelected =
     Boolean(filters.account) && !accounts.some((a) => a.id === filters.account)
+  const hasActiveFilters = Boolean(
+    filters.account || filters.job || filters.from || filters.to
+  )
+
+  const stats = React.useMemo(() => trendTotals(trend), [trend])
+  const badRate = stats.total > 0 ? stats.bad / stats.total : 0
 
   return (
     <div className="flex flex-col gap-3.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[22px] font-bold tracking-tight">
-          {t("记录", "History")}
-        </h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-xl font-bold tracking-tight">
+            {msg.history.title}
+          </h1>
+          {loaded && (
+            <Badge variant="neutral" className="font-mono">
+              {total}
+            </Badge>
+          )}
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
+            size="sm"
             variant="outline"
             disabled={exporting}
             onClick={() => void handleExport("csv")}
           >
             <DownloadIcon data-icon="inline-start" />
-            {t("导出 CSV", "Export CSV")}
+            {msg.history.exportCsv}
           </Button>
           <Button
+            size="sm"
             variant="outline"
             disabled={exporting}
             onClick={() => void handleExport("json")}
           >
             <DownloadIcon data-icon="inline-start" />
-            {t("导出 JSON", "Export JSON")}
+            {msg.history.exportJson}
           </Button>
         </div>
       </div>
 
-      {/* Filters */}
-      <Card>
-        <CardContent>
-          <form
-            onSubmit={(ev) => {
-              ev.preventDefault()
-              const next = { ...filters, offset: 0 }
-              setFilters(next)
-              void query(next)
-            }}
-            className="flex flex-col gap-3"
-            noValidate
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              {([
-                [1, t("24 小时", "24 hours")],
-                [7, t("7 天", "7 days")],
-                [30, t("30 天", "30 days")],
-              ] as const).map(([days, label]) => (
-                <Button
-                  key={days}
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => applyQuickRange(days)}
-                >
-                  {label}
-                </Button>
-              ))}
-
-              <Select
-                value={filters.account || ALL_ACCOUNTS_VALUE}
-                onValueChange={handleAccountSelect}
+      {/* Collapsible Filters Card with removable active filter chips */}
+      <CollapsibleCard
+        title={msg.history.filterTitle}
+        icon={FilterIcon}
+        summary={
+          hasActiveFilters ? (
+            <>
+              {filters.account && (
+                <Badge variant="info" className="gap-1 pr-1">
+                  <span>
+                    {fmtMsg(msg.history.chipAccount, {
+                      name: acctLabel(filters.account),
+                    })}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={msg.app.actions.clear}
+                    onClick={() => patchAndQuery({ account: "" })}
+                    className="rounded-full p-0.5 hover:bg-background/30"
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </Badge>
+              )}
+              {filters.job && (
+                <Badge variant="violet" className="gap-1 pr-1 font-mono">
+                  <span>{fmtMsg(msg.history.chipJob, { id: filters.job })}</span>
+                  <button
+                    type="button"
+                    aria-label={msg.app.actions.clear}
+                    onClick={() => patchAndQuery({ job: "" })}
+                    className="rounded-full p-0.5 hover:bg-background/30"
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </Badge>
+              )}
+              {filters.from && (
+                <Badge variant="neutral" className="gap-1 pr-1 font-mono">
+                  <span>
+                    {fmtMsg(msg.history.chipFrom, {
+                      time: filters.from.replace("T", " "),
+                    })}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={msg.app.actions.clear}
+                    onClick={() => patchAndQuery({ from: "" })}
+                    className="rounded-full p-0.5 hover:bg-background/30"
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </Badge>
+              )}
+              {filters.to && (
+                <Badge variant="neutral" className="gap-1 pr-1 font-mono">
+                  <span>
+                    {fmtMsg(msg.history.chipTo, {
+                      time: filters.to.replace("T", " "),
+                    })}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={msg.app.actions.clear}
+                    onClick={() => patchAndQuery({ to: "" })}
+                    className="rounded-full p-0.5 hover:bg-background/30"
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </Badge>
+              )}
+            </>
+          ) : null
+        }
+        action={
+          hasActiveFilters ? (
+            <Button size="sm" variant="ghost" onClick={handleReset}>
+              <RotateCcwIcon data-icon="inline-start" />
+              {msg.app.actions.reset}
+            </Button>
+          ) : undefined
+        }
+      >
+        <form
+          onSubmit={(ev) => {
+            ev.preventDefault()
+            const next = { ...filters, offset: 0 }
+            setFilters(next)
+            void query(next)
+          }}
+          className="flex flex-col gap-3"
+          noValidate
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                [1, msg.history.range24h],
+                [7, msg.history.range7d],
+                [30, msg.history.range30d],
+              ] as const
+            ).map(([days, label]) => (
+              <Button
+                key={days}
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => applyQuickRange(days)}
               >
-                <SelectTrigger
-                  size="sm"
-                  className="max-w-full bg-card sm:max-w-72"
-                  aria-label={t("账号", "Account")}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value={ALL_ACCOUNTS_VALUE}>
-                      {t("全部账号", "All accounts")}
-                    </SelectItem>
-                    {accounts
-                      .filter((account) => Boolean(account.id))
-                      .map((account) => (
-                        <SelectItem key={account.id} value={account.id}>
-                          {accountNameText(account)} · {account.id}
-                        </SelectItem>
-                      ))}
-                    {unknownAccountSelected && (
-                      <SelectItem value={filters.account}>
-                        {acctLabel(filters.account)} · {filters.account}
+                {label}
+              </Button>
+            ))}
+
+            <Select
+              value={filters.account || ALL_ACCOUNTS_VALUE}
+              onValueChange={(v) =>
+                patchAndQuery({ account: v === ALL_ACCOUNTS_VALUE ? "" : v })
+              }
+            >
+              <SelectTrigger
+                size="sm"
+                className="max-w-full bg-card sm:max-w-72"
+                aria-label={msg.history.colAccount}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value={ALL_ACCOUNTS_VALUE}>
+                    {msg.history.allAccounts}
+                  </SelectItem>
+                  {accounts
+                    .filter((account) => Boolean(account.id))
+                    .map((account) => (
+                      <SelectItem key={account.id} value={account.id}>
+                        {accountNameText(account)} · {account.id}
                       </SelectItem>
-                    )}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </div>
+                    ))}
+                  {unknownAccountSelected && (
+                    <SelectItem value={filters.account}>
+                      {acctLabel(filters.account)} · {filters.account}
+                    </SelectItem>
+                  )}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
 
-            <Collapsible open={moreOpen} onOpenChange={setMoreOpen}>
-              <CollapsibleTrigger asChild>
-                <button
-                  type="button"
-                  className="flex w-full items-center justify-between py-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
-                >
-                  <span>{t("更多筛选", "More filters")}</span>
-                  <ChevronDownIcon
-                    className={cn(
-                      "size-4 transition-transform",
-                      moreOpen && "rotate-180"
-                    )}
+            <Button type="submit" size="sm" variant="secondary">
+              <SearchIcon data-icon="inline-start" />
+              {msg.app.actions.search}
+            </Button>
+          </div>
+
+          <Collapsible open={moreOpen} onOpenChange={setMoreOpen}>
+            <CollapsibleTrigger asChild>
+              <button
+                type="button"
+                className="flex w-full items-center justify-between py-0.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
+              >
+                <span>{msg.history.moreFilters}</span>
+                <ChevronDownIcon
+                  className={cn(
+                    "size-4 transition-transform",
+                    moreOpen && "rotate-180"
+                  )}
+                />
+              </button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="flex flex-col gap-3 pt-2.5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Field>
+                  <FieldLabel
+                    htmlFor="hist-from"
+                    className="text-xs font-semibold text-muted-foreground"
+                  >
+                    {msg.history.from}
+                  </FieldLabel>
+                  <Input
+                    id="hist-from"
+                    type="datetime-local"
+                    value={filters.from}
+                    onChange={(e) =>
+                      setFilters({ ...filters, from: e.target.value })
+                    }
                   />
-                </button>
-              </CollapsibleTrigger>
-              <CollapsibleContent className="flex flex-col gap-3 pt-2.5">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <Field>
-                    <FieldLabel htmlFor="hist-from" className="text-xs font-semibold text-muted-foreground">
-                      {t("开始时间", "From")}
-                    </FieldLabel>
-                    <Input
-                      id="hist-from"
-                      type="datetime-local"
-                      value={filters.from}
-                      onChange={(e) =>
-                        setFilters({ ...filters, from: e.target.value })
-                      }
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="hist-to" className="text-xs font-semibold text-muted-foreground">
-                      {t("结束时间", "To")}
-                    </FieldLabel>
-                    <Input
-                      id="hist-to"
-                      type="datetime-local"
-                      value={filters.to}
-                      onChange={(e) =>
-                        setFilters({ ...filters, to: e.target.value })
-                      }
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="hist-job" className="text-xs font-semibold text-muted-foreground">
-                      {t("任务 ID", "Job ID")}
-                    </FieldLabel>
-                    <Input
-                      id="hist-job"
-                      className="font-mono"
-                      autoComplete="off"
-                      value={filters.job}
-                      onChange={(e) =>
-                        setFilters({ ...filters, job: e.target.value })
-                      }
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="hist-limit" className="text-xs font-semibold text-muted-foreground">
-                      {t("每页条数", "Page size")}
-                    </FieldLabel>
-                    <Select
-                      value={String(filters.limit)}
-                      onValueChange={(v) =>
-                        setFilters({ ...filters, limit: Number(v) })
-                      }
-                    >
-                      <SelectTrigger id="hist-limit" className="w-full bg-card">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          {[50, 100, 200, 500].map((n) => (
-                            <SelectItem key={n} value={String(n)}>
-                              {n}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button type="submit" size="sm">
-                    {t("查询", "Search")}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={handleReset}
+                </Field>
+                <Field>
+                  <FieldLabel
+                    htmlFor="hist-to"
+                    className="text-xs font-semibold text-muted-foreground"
                   >
-                    {t("重置", "Reset")}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="destructive"
-                    className="sm:ml-auto"
-                    disabled={clearing}
-                    onClick={() => void handleClear()}
+                    {msg.history.to}
+                  </FieldLabel>
+                  <Input
+                    id="hist-to"
+                    type="datetime-local"
+                    value={filters.to}
+                    onChange={(e) =>
+                      setFilters({ ...filters, to: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel
+                    htmlFor="hist-job"
+                    className="text-xs font-semibold text-muted-foreground"
                   >
-                    {clearing && <Spinner data-icon="inline-start" />}
-                    {t("删除这段时间的记录", "Delete records in this range")}
-                  </Button>
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
-          </form>
-        </CardContent>
-      </Card>
+                    {msg.history.jobId}
+                  </FieldLabel>
+                  <Input
+                    id="hist-job"
+                    className="font-mono"
+                    autoComplete="off"
+                    value={filters.job}
+                    onChange={(e) =>
+                      setFilters({ ...filters, job: e.target.value })
+                    }
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel
+                    htmlFor="hist-limit"
+                    className="text-xs font-semibold text-muted-foreground"
+                  >
+                    {msg.history.pageSize}
+                  </FieldLabel>
+                  <Select
+                    value={String(filters.limit)}
+                    onValueChange={(v) =>
+                      setFilters({ ...filters, limit: Number(v) })
+                    }
+                  >
+                    <SelectTrigger id="hist-limit" className="w-full bg-card">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {[50, 100, 200, 500].map((n) => (
+                          <SelectItem key={n} value={String(n)}>
+                            {n}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </div>
 
-      {/* Trend */}
-      <Card>
-        <CardHeader className="items-center">
-          <CardTitle className="text-[15px]">{t("趋势", "Trend")}</CardTitle>
-          <CardAction>
-            <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-2.5 rounded-[3px] bg-success" aria-hidden="true" />
-                {t("指纹符合", "Fingerprint matches")}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-2.5 rounded-[3px] bg-danger" aria-hidden="true" />
-                {t("异常", "Bad")}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-2.5 rounded-[3px] bg-muted-foreground/55" aria-hidden="true" />
-                {t("其他", "Other")}
-              </span>
-            </div>
-          </CardAction>
-        </CardHeader>
-        <CardContent>
-          {loading && !loaded ? (
-            <div className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground">
-              <Spinner />
-              <span>{t("正在加载趋势…", "Loading trend…")}</span>
-            </div>
-          ) : trendError ? (
-            <Alert variant="destructive">
-              <AlertCircleIcon />
-              <AlertDescription>{trendError}</AlertDescription>
-            </Alert>
-          ) : !trend.length ? (
-            <Empty className="py-6">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <ActivityIcon />
-                </EmptyMedia>
-                <EmptyTitle>{t("暂无趋势数据", "No trend data")}</EmptyTitle>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <TrendChart rows={trend} />
-          )}
-        </CardContent>
-      </Card>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="submit" size="sm">
+                  {msg.app.actions.search}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={handleReset}
+                >
+                  {msg.app.actions.reset}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  className="sm:ml-auto"
+                  disabled={clearing}
+                  onClick={() => void handleClear()}
+                >
+                  {clearing ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <Trash2Icon data-icon="inline-start" />
+                  )}
+                  {msg.history.deleteRange}
+                </Button>
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
+        </form>
+      </CollapsibleCard>
 
-      {/* Results table */}
-      {loading && !loaded ? (
-        <Card>
-          <CardContent className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
+      {/* Collapsible Trend Card with inline summary KPIs */}
+      <CollapsibleCard
+        title={msg.history.trendTitle}
+        icon={BarChart3Icon}
+        summary={
+          stats.total > 0 ? (
+            <>
+              <Badge variant="neutral" className="font-mono">
+                {msg.history.statTotal} {stats.total}
+              </Badge>
+              <Badge variant="success" className="font-mono">
+                {msg.history.statMatched} {stats.matched}
+              </Badge>
+              <Badge
+                variant={stats.bad > 0 ? "danger" : "neutral"}
+                className="font-mono"
+              >
+                {msg.history.statBad} {stats.bad}
+              </Badge>
+              <Badge
+                variant={
+                  badRate >= 0.2 ? "danger" : badRate > 0 ? "warning" : "neutral"
+                }
+                className="font-mono"
+              >
+                {msg.history.statRate} {fmtPercent(badRate)}
+              </Badge>
+            </>
+          ) : null
+        }
+        action={
+          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="size-2.5 rounded-[3px] bg-viz-success"
+                aria-hidden="true"
+              />
+              {msg.history.legendMatched}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="size-2.5 rounded-[3px] bg-viz-failure"
+                aria-hidden="true"
+              />
+              {msg.history.legendBad}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="size-2.5 rounded-[3px] bg-muted-foreground/45"
+                aria-hidden="true"
+              />
+              {msg.history.legendOther}
+            </span>
+          </div>
+        }
+      >
+        {loading && !loaded ? (
+          <div className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground">
             <Spinner />
-            <span>{t("正在加载历史记录…", "Loading history…")}</span>
-          </CardContent>
-        </Card>
-      ) : error ? (
-        <Card>
-          <CardContent>
+            <span>{msg.history.loadingTrend}</span>
+          </div>
+        ) : trendError ? (
+          <Alert variant="destructive">
+            <AlertCircleIcon />
+            <AlertDescription>{trendError}</AlertDescription>
+          </Alert>
+        ) : !trend.length ? (
+          <Empty className="py-6">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <ActivityIcon />
+              </EmptyMedia>
+              <EmptyTitle>{msg.history.noTrend}</EmptyTitle>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <TrendChart rows={trend} />
+        )}
+      </CollapsibleCard>
+
+      {/* Collapsible Results Card */}
+      <CollapsibleCard
+        title={msg.history.resultsTitle}
+        icon={ListIcon}
+        flush
+        summary={
+          loaded ? (
+            <Badge variant="neutral" className="font-mono">
+              {total}
+            </Badge>
+          ) : null
+        }
+      >
+        {loading && !loaded ? (
+          <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
+            <Spinner />
+            <span>{msg.history.loadingResults}</span>
+          </div>
+        ) : error ? (
+          <div className="p-4">
             <Alert variant="destructive">
               <AlertCircleIcon />
-              <AlertTitle>{t("加载失败", "Load failed")}</AlertTitle>
+              <AlertTitle>{msg.history.loadFailed}</AlertTitle>
               <AlertDescription>{error}</AlertDescription>
               <AlertAction>
                 <Button size="xs" variant="outline" onClick={() => void query()}>
-                  {t("重试", "Retry")}
+                  {msg.app.actions.retry}
                 </Button>
               </AlertAction>
             </Alert>
-          </CardContent>
-        </Card>
-      ) : !loaded ? (
-        <Card>
-          <CardContent>
+          </div>
+        ) : !loaded ? (
+          <div className="p-4">
             <Empty className="py-8">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
                   <HistoryIcon />
                 </EmptyMedia>
-                <EmptyTitle>{t("尚未查询", "Nothing loaded yet")}</EmptyTitle>
-                <EmptyDescription>
-                  {t("点击「查询」加载检测记录。", "Click Search to load results.")}
-                </EmptyDescription>
+                <EmptyTitle>{msg.history.notLoaded}</EmptyTitle>
+                <EmptyDescription>{msg.history.notLoadedDesc}</EmptyDescription>
               </EmptyHeader>
             </Empty>
-          </CardContent>
-        </Card>
-      ) : !rows.length ? (
-        <Card>
-          <CardContent>
+          </div>
+        ) : !rows.length ? (
+          <div className="p-4">
             <Empty className="py-8">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
                   <HistoryIcon />
                 </EmptyMedia>
-                <EmptyTitle>
-                  {t("没有符合条件的记录", "No matching results")}
-                </EmptyTitle>
-                <EmptyDescription>
-                  {t("换个时间范围或账号试试。", "Try another time range or account.")}
-                </EmptyDescription>
+                <EmptyTitle>{msg.history.emptyTitle}</EmptyTitle>
+                <EmptyDescription>{msg.history.emptyDesc}</EmptyDescription>
               </EmptyHeader>
             </Empty>
-          </CardContent>
-        </Card>
-      ) : (
-        <Card className="pb-0">
-          <CardHeader>
-            <CardTitle className="text-[15px]">
-              {t("检测结果", "Results")}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="border-t border-border px-0">
-            <Table className="min-w-[760px] text-xs">
+          </div>
+        ) : (
+          <>
+            <Table className="min-w-[780px] text-xs">
               <TableHeader className="bg-surface-subtle">
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className="pl-4">{t("时间", "Time")}</TableHead>
-                  <TableHead>{t("账号", "Account")}</TableHead>
-                  <TableHead>{t("结果", "Result")}</TableHead>
-                  <TableHead>{t("目标模型", "Target model")}</TableHead>
-                  <TableHead>{t("指纹首选", "Top fingerprint")}</TableHead>
-                  <TableHead>{t("来源", "Source")}</TableHead>
+                  <TableHead className="pl-4">{msg.history.colTime}</TableHead>
+                  <TableHead>{msg.history.colAccount}</TableHead>
+                  <TableHead>{msg.history.colResult}</TableHead>
+                  <TableHead>{msg.history.colModel}</TableHead>
+                  <TableHead>{msg.history.colFingerprint}</TableHead>
+                  <TableHead>{msg.history.colSource}</TableHead>
                   <TableHead className="pr-4 text-right">
-                    <span className="sr-only">{t("操作", "Actions")}</span>
+                    <span className="sr-only">{msg.app.actions.details}</span>
                   </TableHead>
                 </TableRow>
               </TableHeader>
@@ -742,34 +911,70 @@ export function HistoryPage() {
                     Number(r.priority_before) !== Number(r.priority_after)
                   return (
                     <TableRow key={r.id}>
-                      <TableCell className="pl-4 font-mono whitespace-nowrap">
+                      <TableCell className="pl-4 font-mono whitespace-nowrap text-muted-foreground">
                         {fmtTime(lang, r.time)}
                       </TableCell>
-                      <TableCell className="font-semibold break-all whitespace-normal" title={r.account}>
-                        {r.name || acctLabel(r.account) || "—"}
+                      <TableCell
+                        className="font-semibold break-all whitespace-normal"
+                        title={r.account}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => openAccountDrawer(r.account)}
+                          className="text-left transition-colors hover:text-info-foreground"
+                        >
+                          {r.name || acctLabel(r.account) || "—"}
+                        </button>
                       </TableCell>
                       <TableCell className="whitespace-normal">
                         <div className="flex flex-wrap items-center gap-1">
-                          <ResultBadge result={r} />
+                          <ResultBadge
+                            result={r}
+                            onClick={() => openDetail(r.id)}
+                          />
                           {r.error && r.partial && r.top && !inProgress(r) && (
-                            <ToneBadge text={checkError(lang, r.error)} tone="neutral" />
+                            <ToneBadge
+                              text={checkError(lang, r.error)}
+                              tone="neutral"
+                            />
                           )}
                           {changed && (
                             <ToneBadge
-                              text={`${t("优先级 ", "Priority ")}${r.priority_before} → ${r.priority_after}`}
+                              text={`${r.priority_before} → ${r.priority_after}`}
                               tone="warning"
+                              help={msg.tips.priorityHigherFirst}
+                              className="font-mono"
                             />
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="font-mono">
-                        {r.model || "—"}
+                      <TableCell>
+                        {r.model ? (
+                          <Badge variant="neutral" className="font-mono">
+                            {r.model}
+                          </Badge>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
                       </TableCell>
-                      <TableCell className="font-mono">
-                        {fingerprintLabel(lang, r)}
+                      <TableCell>
+                        {r.top ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono">{r.top}</span>
+                            <ConfidenceBar probability={r.probability} />
+                          </div>
+                        ) : (
+                          <span className="font-mono text-muted-foreground">
+                            {fingerprintLabel(lang, r)}
+                          </span>
+                        )}
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-muted-foreground">
-                        {r.source ? labelOf(lang, "source", r.source) : "—"}
+                      <TableCell className="whitespace-nowrap">
+                        {r.source ? (
+                          <EnumBadge kind="source" value={r.source} />
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
                       </TableCell>
                       <TableCell className="pr-4 text-right">
                         <Button
@@ -777,7 +982,7 @@ export function HistoryPage() {
                           variant="outline"
                           onClick={() => openDetail(r.id)}
                         >
-                          {t("详情", "Details")}
+                          {msg.app.actions.details}
                         </Button>
                       </TableCell>
                     </TableRow>
@@ -785,32 +990,33 @@ export function HistoryPage() {
                 })}
               </TableBody>
             </Table>
-          </CardContent>
-          <CardFooter className="flex-wrap justify-between gap-2 text-xs">
-            <span className="text-muted-foreground">
-              {t(`第 ${start}–${end} 条 / 共 ${total} 条`, `${start}–${end} of ${total}`)}
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!hasPrev || loading}
-                onClick={() => handlePage(-1)}
-              >
-                {t("上一页", "Previous")}
-              </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!hasNext || loading}
-                onClick={() => handlePage(1)}
-              >
-                {t("下一页", "Next")}
-              </Button>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-subtle px-4 py-2.5 text-xs">
+              <span className="font-mono text-muted-foreground">
+                {fmtMsg(msg.history.pager, { start, end, total })}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!hasPrev || loading}
+                  onClick={() => handlePage(-1)}
+                >
+                  {msg.history.prev}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!hasNext || loading}
+                  onClick={() => handlePage(1)}
+                >
+                  {msg.history.next}
+                </Button>
+              </div>
             </div>
-          </CardFooter>
-        </Card>
-      )}
+          </>
+        )}
+      </CollapsibleCard>
     </div>
   )
 }

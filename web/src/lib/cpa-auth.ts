@@ -94,15 +94,15 @@ export function detectLang(): Lang {
   if (stored === "zh-CN" || stored === "en") return stored
   const panelLang = panelStateField("cli-proxy-language", "language")
   if (typeof panelLang === "string" && panelLang) {
-    return panelLang.toLowerCase().startsWith("zh") ? "zh-CN" : "en"
+    return panelLang.toLowerCase().startsWith("en") ? "en" : "zh-CN"
   }
   try {
     const parentLang = window.parent.document.documentElement.lang
-    if (parentLang) return parentLang.toLowerCase().startsWith("zh") ? "zh-CN" : "en"
+    if (parentLang) return parentLang.toLowerCase().startsWith("en") ? "en" : "zh-CN"
   } catch {
     // cross-origin parent
   }
-  return (navigator.language || "zh").toLowerCase().startsWith("zh") ? "zh-CN" : "en"
+  return "zh-CN"
 }
 
 export function panelTheme(): ResolvedTheme | "" {

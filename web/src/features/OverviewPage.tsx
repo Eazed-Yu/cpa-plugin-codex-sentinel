@@ -3,58 +3,90 @@ import { cn } from "cn"
 import {
   ActivityIcon,
   AlertCircleIcon,
+  ArrowUpRightIcon,
   CheckCircle2Icon,
-  ChevronDownIcon,
   ChevronRightIcon,
   HistoryIcon,
+  InfinityIcon,
   PlayIcon,
+  RotateCcwIcon,
+  ScrollTextIcon,
+  UsersIcon,
 } from "lucide-react"
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible"
+import { Card, CardContent } from "@/components/ui/card"
 import {
   Empty,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@/components/ui/hover-card"
+import { Progress } from "@/components/ui/progress"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { AccountTable } from "@/components/sentinel/AccountTable"
+import { CollapsibleCard } from "@/components/sentinel/CollapsibleCard"
 import { GuardBanner } from "@/components/sentinel/GuardBanner"
-import { HelpTip } from "@/components/sentinel/HelpTip"
 import { JobsPanel } from "@/components/sentinel/JobsPanel"
-import { ResultBadge } from "@/components/sentinel/StatusBadge"
+import {
+  ConfidenceBar,
+  ResultBadge,
+  ToneBadge,
+} from "@/components/sentinel/StatusBadge"
 import { useSentinel } from "@/context/sentinel-context"
 import {
   attentionRank,
-  fingerprintLabel,
   fmtShortTime,
   fmtTime,
   isAccountOwned,
   isFlagged,
   num,
 } from "@/lib/format"
-import { EVENT_TEXT, FEEDS, labelOf } from "@/lib/i18n"
-import type { FeedKind } from "@/types/api"
+import { eventLabel, fmtMsg, labelOf, toneOf } from "@/lib/i18n"
+import type { BadgeTone, FeedKind } from "@/types/api"
+
+type OverviewAccountFilter = "all" | "flagged" | "demoted" | "healthy"
+
+const FEED_ORDER: FeedKind[] = ["updates", "audit", "notifications"]
+
+function eventTone(event: string): BadgeTone {
+  if (
+    event.includes("failed") ||
+    event.includes("error") ||
+    event === "conflict"
+  ) {
+    return "danger"
+  }
+  if (
+    event === "demoted" ||
+    event === "demote_pending" ||
+    event === "ratio_limit" ||
+    event === "plan_skipped" ||
+    event === "guard"
+  ) {
+    return "warning"
+  }
+  if (event === "restored" || event === "reconciled" || event === "updated") {
+    return "success"
+  }
+  return "info"
+}
 
 export function OverviewPage() {
   const {
     lang,
+    msg,
+    version,
+    models,
     accounts,
     config,
     plans,
@@ -69,12 +101,17 @@ export function OverviewPage() {
     acctLabel,
     switchTab,
     openDetail,
+    openHistoryWith,
+    openManualWith,
+    openSettingsSection,
+    setConnDialogOpen,
     restoreAll,
-    t,
   } = useSentinel()
 
+  const [accountFilter, setAccountFilter] =
+    React.useState<OverviewAccountFilter>("all")
+  const [accountsOpen, setAccountsOpen] = React.useState(true)
   const [feed, setFeed] = React.useState<FeedKind>("updates")
-  const [feedsOpen, setFeedsOpen] = React.useState(false)
 
   React.useEffect(() => {
     if (!overview.loaded && !overview.loading && !overview.error) {
@@ -84,23 +121,27 @@ export function OverviewPage() {
 
   const total = accounts.length
   const flaggedCount = accounts.filter(isFlagged).length
+  const degradedCount = accounts.filter((a) => a.health === "degraded").length
+  const suspectCount = accounts.filter((a) => a.health === "suspect").length
+  const conflictCount = accounts.filter((a) => a.route === "conflict").length
   const knownCount = accounts.filter((a) => a.health && a.health !== "unknown").length
   const healthyCount = accounts.filter((a) => a.health === "healthy").length
   const demotedCount = accounts.filter((a) =>
     ["demoted", "recovery_pending"].includes(a.route)
   ).length
+  const unknownCount = Math.max(0, total - healthyCount - flaggedCount)
   const activePlans = plans.filter((p) => p.enabled).length
   const hasOwned = accounts.some(isAccountOwned)
 
   const [heroTone, heroTitle] = !total
-    ? (["neutral", t("还没有 Codex 账号", "No Codex accounts yet")] as const)
+    ? (["neutral", msg.overview.noAccounts] as const)
     : flaggedCount
-      ? (["danger", t(`${flaggedCount} 个账号需要关注`, `${flaggedCount} need attention`)] as const)
+      ? (["danger", fmtMsg(msg.overview.needAttention, { count: flaggedCount })] as const)
       : !knownCount
-        ? (["neutral", t("还没有检测过", "Not checked yet")] as const)
+        ? (["neutral", msg.overview.notChecked] as const)
         : knownCount < total
-          ? (["success", t("已检测的账号都正常", "All checked accounts look fine")] as const)
-          : (["success", t("所有账号正常", "All accounts look fine")] as const)
+          ? (["success", msg.overview.checkedFine] as const)
+          : (["success", msg.overview.allFine] as const)
 
   const HeroIcon = flaggedCount
     ? AlertCircleIcon
@@ -118,335 +159,615 @@ export function OverviewPage() {
     [accounts]
   )
 
+  const filteredAccounts = React.useMemo(() => {
+    if (accountFilter === "flagged") return sortedAccounts.filter(isFlagged)
+    if (accountFilter === "demoted") {
+      return sortedAccounts.filter((a) =>
+        ["demoted", "recovery_pending"].includes(a.route)
+      )
+    }
+    if (accountFilter === "healthy") {
+      return sortedAccounts.filter((a) => a.health === "healthy")
+    }
+    return sortedAccounts
+  }, [accountFilter, sortedAccounts])
+
   const feedItems = React.useMemo(() => {
     const raw =
       feed === "updates" ? updates : feed === "audit" ? audit : notifications
     return [...raw].sort((a, b) => num(b.time) - num(a.time))
   }, [audit, feed, notifications, updates])
 
+  const totalFeedCount = updates.length + audit.length + notifications.length
+  const budgetPct =
+    config.budget > 0
+      ? Math.min(100, Math.round((requestsToday / config.budget) * 100))
+      : 0
+
+  const healthyPct = total > 0 ? (healthyCount / total) * 100 : 0
+  const flaggedPct = total > 0 ? (flaggedCount / total) * 100 : 0
+  const unknownPct = total > 0 ? (unknownCount / total) * 100 : 0
+
+  const handleDemotedCardClick = () => {
+    setAccountsOpen(true)
+    setAccountFilter((prev) => (prev === "demoted" ? "all" : "demoted"))
+    document
+      .getElementById("overview-accounts-card")
+      ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+  }
+
   return (
     <div className="flex flex-col gap-3.5">
       <GuardBanner />
 
-      {/* Hero status card */}
-      <Card>
-        <CardContent className="flex flex-wrap items-center gap-3.5 py-1">
+      {/* Compact visual status header */}
+      <Card className="py-3.5">
+        <CardContent className="flex flex-wrap items-center gap-3.5">
           <div
             className={cn(
-              "grid size-11 shrink-0 place-items-center rounded-full",
+              "grid size-10 shrink-0 place-items-center rounded-full border",
               heroTone === "success"
-                ? "bg-success-soft text-success-foreground"
+                ? "border-success-border bg-success-soft text-success-foreground"
                 : heroTone === "danger"
-                  ? "bg-danger-soft text-danger-foreground"
-                  : "bg-surface-subtle text-muted-foreground"
+                  ? "border-danger-border bg-danger-soft text-danger-foreground"
+                  : "border-border bg-surface-subtle text-muted-foreground"
             )}
           >
             <HeroIcon className="size-5" />
           </div>
-          <div className="min-w-0 flex-1">
-            <h1 className="text-xl leading-snug font-bold tracking-tight">
+
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <h1 className="text-lg leading-tight font-bold tracking-tight">
               {heroTitle}
             </h1>
-            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-              <Button
-                variant="link"
-                size="sm"
-                className="h-auto p-0 text-xs font-medium text-info-foreground"
-                onClick={() => switchTab("settings")}
-              >
-                {t("发现异常后：", "When wrong: ")}
-                {labelOf(lang, "action", config.action)}
-                {config.action === "auto" && config.paused
-                  ? t("（已暂停）", " (paused)")
-                  : ""}
-              </Button>
-              <Button
-                variant="link"
-                size="sm"
-                className="h-auto p-0 text-xs font-medium text-info-foreground"
+            <div className="flex flex-wrap items-center gap-1.5">
+              <ToneBadge
+                text={
+                  labelOf(lang, "action", config.action) +
+                  (config.action === "auto" && config.paused
+                    ? ` · ${msg.overview.pausedTag}`
+                    : "")
+                }
+                tone={
+                  config.action === "auto" && config.paused
+                    ? "warning"
+                    : toneOf("action", config.action)
+                }
+                dot
+                help={msg.settings.actionModes[config.action].desc}
+                actionHint={msg.app.actions.clickToSettings}
+                onClick={() => openSettingsSection("action")}
+              />
+
+              <ToneBadge
+                text={
+                  activePlans > 0
+                    ? fmtMsg(msg.overview.plansActive, { count: activePlans })
+                    : msg.overview.noActivePlan
+                }
+                tone={activePlans > 0 ? "info" : "neutral"}
+                dot={activePlans > 0}
+                actionHint={msg.app.actions.clickToSchedule}
                 onClick={() => switchTab("schedule")}
-              >
-                {activePlans
-                  ? t(`${activePlans} 个计划在运行`, `${activePlans} plans active`)
-                  : t("还没有启用计划", "No active plan")}
-              </Button>
+              />
+
+              {version && (
+                <ToneBadge
+                  text={`${version} · ${fmtMsg(msg.app.conn.modelsCount, { count: models.length })}`}
+                  tone="neutral"
+                  help={msg.app.conn.desc}
+                  actionHint={msg.app.conn.title}
+                  onClick={() => setConnDialogOpen(true)}
+                  className="font-mono"
+                />
+              )}
             </div>
           </div>
+
           <Button onClick={() => switchTab("manual")}>
             <PlayIcon data-icon="inline-start" />
-            {t("去检测", "Check now")}
+            {msg.overview.checkNow}
           </Button>
         </CardContent>
       </Card>
 
-      {/* Metrics */}
+      {/* 4 Interactive Visual KPI Cards */}
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Card size="sm">
-          <CardContent className="flex flex-col gap-0.5">
-            <span className="text-xs text-muted-foreground">
-              {t("正常", "Healthy")}
-            </span>
-            <div className="font-mono text-xl font-bold">
+        {/* Healthy + segmented distribution bar */}
+        <Card size="sm" className="py-3">
+          <CardContent className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-muted-foreground">
+                {msg.overview.metrics.healthy}
+              </span>
+              <span className="font-mono text-[11px] text-muted-foreground">
+                {total > 0 ? `${Math.round(healthyPct)}%` : "—"}
+              </span>
+            </div>
+            <div className="font-mono text-xl leading-none font-bold">
               {healthyCount}
               <span className="text-xs font-medium text-muted-foreground">
                 {" "}
                 / {total}
               </span>
             </div>
-          </CardContent>
-        </Card>
-
-        <Card size="sm">
-          <CardContent className="flex flex-col gap-0.5">
-            <span className="text-xs text-muted-foreground">
-              {t("需要关注", "Needs attention")}
-            </span>
             <div
-              className={cn(
-                "font-mono text-xl font-bold",
-                flaggedCount > 0 && "text-danger-foreground"
-              )}
+              className="flex h-1.5 w-full overflow-hidden rounded-full bg-surface-raised"
+              aria-hidden="true"
             >
-              {flaggedCount}
+              {healthyPct > 0 && (
+                <div
+                  className="h-full bg-viz-success transition-all"
+                  style={{ width: `${healthyPct}%` }}
+                />
+              )}
+              {flaggedPct > 0 && (
+                <div
+                  className="h-full bg-viz-failure transition-all"
+                  style={{ width: `${flaggedPct}%` }}
+                />
+              )}
+              {unknownPct > 0 && (
+                <div
+                  className="h-full bg-muted-foreground/25 transition-all"
+                  style={{ width: `${unknownPct}%` }}
+                />
+              )}
             </div>
           </CardContent>
         </Card>
 
-        <Card size="sm">
-          <CardContent className="flex flex-col gap-0.5">
-            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span>{t("已调低优先级", "Lowered priority")}</span>
-              <HelpTip
-                text={t(
-                  "CPA 会尽量少用这些账号，恢复后自动还原。",
-                  "CPA uses these last. Restored automatically after recovery."
+        {/* Needs attention — hover breakdown + click to Manual filtered */}
+        <HoverCard openDelay={140} closeDelay={80}>
+          <HoverCardTrigger asChild>
+            <button
+              type="button"
+              onClick={() => openManualWith("flagged")}
+              className="text-left focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <Card
+                size="sm"
+                className={cn(
+                  "h-full py-3 transition-colors hover:border-input",
+                  flaggedCount > 0 && "border-danger-border"
                 )}
-              />
-            </span>
-            <div className="font-mono text-xl font-bold">{demotedCount}</div>
-          </CardContent>
-        </Card>
-
-        <Card size="sm">
-          <CardContent className="flex flex-col gap-0.5">
-            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span>{t("今日调用", "Calls today")}</span>
-              <HelpTip
-                text={t(
-                  "检测用掉的模型调用次数，UTC 零点重新计算。",
-                  "Model calls used by checks. Resets at midnight UTC."
-                )}
-              />
-            </span>
-            <div className="font-mono text-xl font-bold">
-              {requestsToday}
-              <span className="text-xs font-medium text-muted-foreground">
-                {" "}
-                / {config.budget || t("不限", "no limit")}
-              </span>
+              >
+                <CardContent className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      {msg.overview.metrics.flagged}
+                    </span>
+                    <ArrowUpRightIcon className="size-3.5 text-muted-foreground" />
+                  </div>
+                  <div
+                    className={cn(
+                      "font-mono text-xl leading-none font-bold",
+                      flaggedCount > 0 && "text-danger-foreground"
+                    )}
+                  >
+                    {flaggedCount}
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {degradedCount > 0 && (
+                      <Badge variant="danger" className="h-4 px-1.5 text-[10px]">
+                        {msg.labels.health.degraded} {degradedCount}
+                      </Badge>
+                    )}
+                    {suspectCount > 0 && (
+                      <Badge variant="warning" className="h-4 px-1.5 text-[10px]">
+                        {msg.labels.health.suspect} {suspectCount}
+                      </Badge>
+                    )}
+                    {conflictCount > 0 && (
+                      <Badge variant="danger" className="h-4 px-1.5 text-[10px]">
+                        {msg.labels.route.conflict} {conflictCount}
+                      </Badge>
+                    )}
+                    {flaggedCount === 0 && (
+                      <span className="text-[11px] text-muted-foreground">—</span>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            </button>
+          </HoverCardTrigger>
+          <HoverCardContent side="bottom" align="start" className="flex flex-col gap-2">
+            <div className="font-semibold">{msg.overview.metrics.flagged}</div>
+            <p className="font-mono text-[11.5px] text-muted-foreground">
+              {fmtMsg(msg.overview.metrics.degradedBreakdown, {
+                degraded: degradedCount,
+                suspect: suspectCount,
+                conflict: conflictCount,
+              })}
+            </p>
+            <div className="flex items-center gap-1 border-t border-border pt-1.5 text-[11px] font-medium text-info-foreground">
+              <ArrowUpRightIcon className="size-3" />
+              <span>{msg.app.actions.clickToFilterFlagged}</span>
             </div>
-          </CardContent>
-        </Card>
+          </HoverCardContent>
+        </HoverCard>
+
+        {/* Demoted — hover explanation + click to filter Accounts card */}
+        <HoverCard openDelay={140} closeDelay={80}>
+          <HoverCardTrigger asChild>
+            <button
+              type="button"
+              onClick={handleDemotedCardClick}
+              className="text-left focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <Card
+                size="sm"
+                className={cn(
+                  "h-full py-3 transition-colors hover:border-input",
+                  accountFilter === "demoted" && "border-info-border"
+                )}
+              >
+                <CardContent className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      {msg.overview.metrics.demoted}
+                    </span>
+                    <ArrowUpRightIcon className="size-3.5 text-muted-foreground" />
+                  </div>
+                  <div
+                    className={cn(
+                      "font-mono text-xl leading-none font-bold",
+                      demotedCount > 0 && "text-warning-foreground"
+                    )}
+                  >
+                    {demotedCount}
+                  </div>
+                  <span className="text-[11px] text-muted-foreground">
+                    {config.action === "auto"
+                      ? config.paused
+                        ? msg.overview.pausedTag
+                        : labelOf(lang, "action", "auto")
+                      : labelOf(lang, "action", config.action)}
+                  </span>
+                </CardContent>
+              </Card>
+            </button>
+          </HoverCardTrigger>
+          <HoverCardContent side="bottom" align="start" className="flex flex-col gap-1.5">
+            <p className="text-muted-foreground">{msg.tips.route.demoted}</p>
+            <p className="text-muted-foreground">{msg.tips.priorityHigherFirst}</p>
+          </HoverCardContent>
+        </HoverCard>
+
+        {/* Calls today — progress bar + click to Budget settings */}
+        <HoverCard openDelay={140} closeDelay={80}>
+          <HoverCardTrigger asChild>
+            <button
+              type="button"
+              onClick={() => openSettingsSection("defaultCheck")}
+              className="text-left focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <Card
+                size="sm"
+                className="h-full py-3 transition-colors hover:border-input"
+              >
+                <CardContent className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      {msg.overview.metrics.callsToday}
+                    </span>
+                    <ArrowUpRightIcon className="size-3.5 text-muted-foreground" />
+                  </div>
+                  <div className="flex items-baseline gap-1 font-mono text-xl leading-none font-bold">
+                    <span>{requestsToday}</span>
+                    <span className="inline-flex items-center gap-0.5 text-xs font-medium text-muted-foreground">
+                      /
+                      {config.budget > 0 ? (
+                        config.budget
+                      ) : (
+                        <InfinityIcon className="size-3.5" />
+                      )}
+                    </span>
+                  </div>
+                  {config.budget > 0 ? (
+                    <Progress
+                      value={budgetPct}
+                      className={cn(
+                        "h-1.5",
+                        budgetPct >= 85 &&
+                          "[&>[data-slot=progress-indicator]]:bg-warning"
+                      )}
+                    />
+                  ) : (
+                    <span className="text-[11px] text-muted-foreground">
+                      {msg.overview.metrics.unlimited}
+                    </span>
+                  )}
+                </CardContent>
+              </Card>
+            </button>
+          </HoverCardTrigger>
+          <HoverCardContent side="bottom" align="end" className="flex flex-col gap-2">
+            <p className="text-muted-foreground">{msg.tips.budgetReset}</p>
+            <div className="flex items-center gap-1 border-t border-border pt-1.5 text-[11px] font-medium text-info-foreground">
+              <ArrowUpRightIcon className="size-3" />
+              <span>{msg.app.actions.clickToBudget}</span>
+            </div>
+          </HoverCardContent>
+        </HoverCard>
       </section>
 
       <JobsPanel />
 
-      {/* Accounts panel */}
-      <Card className="pb-0">
-        <CardHeader className="items-center">
-          <CardTitle className="text-[15px]">{t("账号", "Accounts")}</CardTitle>
-          {hasOwned && (
-            <CardAction>
+      {/* Collapsible Accounts Card */}
+      <CollapsibleCard
+        id="overview-accounts-card"
+        title={msg.overview.accountsTitle}
+        icon={UsersIcon}
+        open={accountsOpen}
+        onOpenChange={setAccountsOpen}
+        flush
+        summary={
+          <>
+            <Badge variant="neutral" className="font-mono">
+              {filteredAccounts.length === total
+                ? total
+                : `${filteredAccounts.length}/${total}`}
+            </Badge>
+            {flaggedCount > 0 && (
+              <Badge variant="danger" className="font-mono">
+                {msg.overview.filterFlagged} {flaggedCount}
+              </Badge>
+            )}
+            {demotedCount > 0 && (
+              <Badge variant="warning" className="font-mono">
+                {msg.overview.filterDemoted} {demotedCount}
+              </Badge>
+            )}
+          </>
+        }
+        action={
+          <>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              value={accountFilter}
+              onValueChange={(v) => {
+                if (
+                  v === "all" ||
+                  v === "flagged" ||
+                  v === "demoted" ||
+                  v === "healthy"
+                ) {
+                  setAccountFilter(v)
+                }
+              }}
+              aria-label={msg.overview.accountsTitle}
+            >
+              <ToggleGroupItem value="all">
+                {msg.overview.filterAll}
+              </ToggleGroupItem>
+              <ToggleGroupItem value="flagged">
+                {msg.overview.filterFlagged}
+              </ToggleGroupItem>
+              <ToggleGroupItem value="demoted">
+                {msg.overview.filterDemoted}
+              </ToggleGroupItem>
+              <ToggleGroupItem value="healthy">
+                {msg.overview.filterHealthy}
+              </ToggleGroupItem>
+            </ToggleGroup>
+
+            {hasOwned && (
               <Button
                 size="sm"
                 variant="outline"
                 disabled={!canPatch || Boolean(busy["restore-all"])}
                 onClick={() => void restoreAll()}
               >
-                {busy["restore-all"] && <Spinner data-icon="inline-start" />}
-                {t("全部恢复优先级", "Restore all priorities")}
+                {busy["restore-all"] ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <RotateCcwIcon data-icon="inline-start" />
+                )}
+                {msg.overview.restoreAll}
               </Button>
-            </CardAction>
-          )}
-        </CardHeader>
-        <CardContent className="px-0">
-          <AccountTable
-            mode="overview"
-            accounts={sortedAccounts}
-            totalAccounts={accounts.length}
-          />
-        </CardContent>
-      </Card>
+            )}
+          </>
+        }
+      >
+        <AccountTable
+          mode="overview"
+          accounts={filteredAccounts}
+          totalAccounts={accounts.length}
+        />
+      </CollapsibleCard>
 
-      {/* Recent checks */}
-      <Card>
-        <CardHeader className="items-center">
-          <CardTitle className="text-[15px]">
-            {t("最近检测", "Recent checks")}
-          </CardTitle>
-          <CardAction>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => switchTab("history")}
-            >
-              {t("查看全部", "View all")}
-            </Button>
-          </CardAction>
-        </CardHeader>
-        <CardContent>
-          {overview.loading && !overview.loaded ? (
-            <div className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground">
-              <Spinner />
-              <span>{t("正在加载最新结果…", "Loading latest results…")}</span>
-            </div>
-          ) : overview.error ? (
-            <Alert variant="destructive">
-              <AlertCircleIcon />
-              <AlertTitle>{t("加载最新结果失败", "Could not load latest results")}</AlertTitle>
-              <AlertDescription>{overview.error}</AlertDescription>
-              <AlertAction>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => void loadOverview()}
-                >
-                  {t("重试", "Retry")}
-                </Button>
-              </AlertAction>
-            </Alert>
-          ) : !overview.rows.length ? (
+      {/* Collapsible Recent Checks Card */}
+      <CollapsibleCard
+        title={msg.overview.recentTitle}
+        icon={ActivityIcon}
+        summary={
+          overview.loaded ? (
+            <Badge variant="neutral" className="font-mono">
+              {overview.total}
+            </Badge>
+          ) : null
+        }
+        action={
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => switchTab("history")}
+          >
+            {msg.app.actions.viewAll}
+          </Button>
+        }
+      >
+        {overview.loading && !overview.loaded ? (
+          <div className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground">
+            <Spinner />
+            <span>{msg.overview.loadingRecent}</span>
+          </div>
+        ) : overview.error ? (
+          <Alert variant="destructive">
+            <AlertCircleIcon />
+            <AlertTitle>{msg.overview.recentError}</AlertTitle>
+            <AlertDescription>{overview.error}</AlertDescription>
+            <AlertAction>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => void loadOverview()}
+              >
+                {msg.app.actions.retry}
+              </Button>
+            </AlertAction>
+          </Alert>
+        ) : !overview.rows.length ? (
+          <Empty className="py-6">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <ActivityIcon />
+              </EmptyMedia>
+              <EmptyTitle>{msg.overview.noResults}</EmptyTitle>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <div className="flex flex-col divide-y divide-border">
+            {overview.rows.map((r) => (
+              <div
+                key={r.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => openDetail(r.id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault()
+                    openDetail(r.id)
+                  }
+                }}
+                className="grid cursor-pointer grid-cols-[78px_auto_minmax(0,1fr)_auto_16px] items-center gap-2.5 rounded-md px-1.5 py-2 text-xs transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <span className="font-mono text-muted-foreground">
+                  {fmtShortTime(lang, r.time)}
+                </span>
+                <ResultBadge result={r} onClick={() => openDetail(r.id)} />
+                <span className="truncate font-semibold">
+                  {r.name || acctLabel(r.account) || "—"}
+                </span>
+                <div className="hidden items-center gap-2 sm:flex">
+                  {r.top && (
+                    <Badge variant="neutral" className="max-w-36 truncate font-mono">
+                      {r.top}
+                    </Badge>
+                  )}
+                  <ConfidenceBar probability={r.probability} />
+                </div>
+                <ChevronRightIcon className="size-3.5 text-muted-foreground" />
+              </div>
+            ))}
+          </div>
+        )}
+      </CollapsibleCard>
+
+      {/* Collapsible Activity Log Card (collapsed by default) */}
+      <CollapsibleCard
+        title={msg.overview.activityTitle}
+        icon={ScrollTextIcon}
+        defaultOpen={false}
+        summary={
+          <Badge variant="neutral" className="font-mono">
+            {totalFeedCount}
+          </Badge>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={feed}
+            onValueChange={(value) => {
+              if (
+                value === "updates" ||
+                value === "audit" ||
+                value === "notifications"
+              ) {
+                setFeed(value)
+              }
+            }}
+            aria-label={msg.overview.activityTitle}
+          >
+            {FEED_ORDER.map((key) => {
+              const count =
+                key === "updates"
+                  ? updates.length
+                  : key === "audit"
+                    ? audit.length
+                    : notifications.length
+              return (
+                <ToggleGroupItem key={key} value={key} className="gap-1.5">
+                  <span>{msg.overview.feeds[key]}</span>
+                  <Badge variant="neutral" className="h-4 px-1.5 font-mono text-[10px]">
+                    {count}
+                  </Badge>
+                </ToggleGroupItem>
+              )
+            })}
+          </ToggleGroup>
+
+          {!feedItems.length ? (
             <Empty className="py-6">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
-                  <ActivityIcon />
+                  <HistoryIcon />
                 </EmptyMedia>
-                <EmptyTitle>{t("还没有检测结果", "No results yet")}</EmptyTitle>
+                <EmptyTitle>{msg.overview.noEntries}</EmptyTitle>
               </EmptyHeader>
             </Empty>
           ) : (
-            <div className="flex flex-col divide-y divide-border">
-              {overview.rows.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  className="grid grid-cols-[84px_auto_minmax(0,1fr)_auto_16px] items-center gap-2.5 px-1 py-2 text-left text-xs transition-colors hover:bg-muted"
-                  onClick={() => openDetail(r.id)}
-                >
-                  <span className="font-mono text-muted-foreground">
-                    {fmtShortTime(lang, r.time)}
-                  </span>
-                  <ResultBadge result={r} />
-                  <span className="truncate font-semibold">
-                    {r.name || acctLabel(r.account) || "—"}
-                  </span>
-                  <span className="hidden truncate font-mono text-muted-foreground sm:inline">
-                    {fingerprintLabel(lang, r)}
-                  </span>
-                  <ChevronRightIcon className="size-3.5 text-muted-foreground" />
-                </button>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Activity feeds */}
-      <Card>
-        <Collapsible open={feedsOpen} onOpenChange={setFeedsOpen}>
-          <CollapsibleTrigger asChild>
-            <button
-              type="button"
-              className="flex w-full items-center justify-between px-4 py-1 text-left text-[15px] font-medium hover:text-info-foreground"
-            >
-              <span>{t("操作记录", "Activity")}</span>
-              <ChevronDownIcon
-                className={cn(
-                  "size-4 text-muted-foreground transition-transform",
-                  feedsOpen && "rotate-180"
-                )}
-              />
-            </button>
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <CardContent className="flex flex-col gap-3 pt-3">
-              <ToggleGroup
-                type="single"
-                variant="outline"
-                size="sm"
-                value={feed}
-                onValueChange={(value) => {
-                  if (value === "updates" || value === "audit" || value === "notifications") {
-                    setFeed(value)
-                  }
-                }}
-                aria-label={t("记录类型", "Activity type")}
-              >
-                {(Object.keys(FEEDS) as FeedKind[]).map((key) => {
-                  const count =
-                    key === "updates"
-                      ? updates.length
-                      : key === "audit"
-                        ? audit.length
-                        : notifications.length
-                  return (
-                    <ToggleGroupItem key={key} value={key} className="gap-1.5">
-                      <span>{t(FEEDS[key].zh, FEEDS[key].en)}</span>
-                      <Badge variant="neutral" className="h-4 px-1.5 text-[10px]">
-                        {count}
-                      </Badge>
-                    </ToggleGroupItem>
-                  )
-                })}
-              </ToggleGroup>
-
-              {!feedItems.length ? (
-                <Empty className="py-6">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <HistoryIcon />
-                    </EmptyMedia>
-                    <EmptyTitle>{t("暂无记录", "No entries yet")}</EmptyTitle>
-                  </EmptyHeader>
-                </Empty>
-              ) : (
-                <ScrollArea className="max-h-96 rounded-lg border border-border">
-                  <div className="flex flex-col divide-y divide-border">
-                    {feedItems.map((item, idx) => (
-                      <div
-                        key={`${item.time}-${idx}`}
-                        className="grid grid-cols-1 gap-1 px-3 py-2 text-xs odd:bg-surface-subtle md:grid-cols-[150px_130px_170px_minmax(0,1fr)] md:items-baseline md:gap-2.5"
-                      >
-                        <span className="font-mono text-[11.5px] whitespace-nowrap text-muted-foreground">
-                          {fmtTime(lang, item.time, true)}
-                        </span>
-                        <span className="truncate font-semibold">
-                          {item.account ? (
-                            acctLabel(item.account)
-                          ) : (
-                            <span className="text-muted-foreground">—</span>
-                          )}
-                        </span>
-                        <span
-                          className="text-[11.5px] break-words text-info-foreground"
-                          title={item.event}
+            <ScrollArea className="max-h-96 rounded-lg border border-border">
+              <div className="flex flex-col divide-y divide-border">
+                {feedItems.map((item, idx) => (
+                  <div
+                    key={`${item.time}-${idx}`}
+                    className="grid grid-cols-1 gap-1.5 px-3 py-2 text-xs odd:bg-surface-subtle md:grid-cols-[142px_132px_auto_minmax(0,1fr)] md:items-center md:gap-2.5"
+                  >
+                    <span className="font-mono text-[11.5px] whitespace-nowrap text-muted-foreground">
+                      {fmtTime(lang, item.time, true)}
+                    </span>
+                    <div className="min-w-0 truncate">
+                      {item.account ? (
+                        <button
+                          type="button"
+                          onClick={() => openHistoryWith({ account: item.account })}
+                          className="truncate font-semibold text-foreground transition-colors hover:text-info-foreground"
                         >
-                          {EVENT_TEXT[item.event]
-                            ? t(EVENT_TEXT[item.event][0], EVENT_TEXT[item.event][1])
-                            : item.event}
-                        </span>
-                        <span className="break-words text-muted-foreground">
-                          {item.detail}
-                        </span>
-                      </div>
-                    ))}
+                          {acctLabel(item.account)}
+                        </button>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </div>
+                    <div>
+                      <ToneBadge
+                        text={eventLabel(lang, item.event)}
+                        tone={eventTone(item.event)}
+                        help={item.detail || item.event}
+                        detailRows={
+                          item.event
+                            ? [{ label: "event", value: item.event }]
+                            : undefined
+                        }
+                      />
+                    </div>
+                    <span className="truncate text-muted-foreground">
+                      {item.detail}
+                    </span>
                   </div>
-                </ScrollArea>
-              )}
-            </CardContent>
-          </CollapsibleContent>
-        </Collapsible>
-      </Card>
+                ))}
+              </div>
+            </ScrollArea>
+          )}
+        </div>
+      </CollapsibleCard>
     </div>
   )
 }

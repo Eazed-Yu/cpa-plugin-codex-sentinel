@@ -11,7 +11,7 @@ import {
 import { useSentinel } from "@/context/sentinel-context"
 
 export function ConfirmDialog() {
-  const { confirmState, resolveConfirm, t } = useSentinel()
+  const { msg, confirmState, resolveConfirm } = useSentinel()
   const opts = confirmState.options
 
   return (
@@ -24,7 +24,7 @@ export function ConfirmDialog() {
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {opts?.title || t("确认操作", "Confirm")}
+            {opts?.title || msg.confirm.defaultTitle}
           </AlertDialogTitle>
           <AlertDialogDescription className="whitespace-pre-line break-words">
             {opts?.message || ""}
@@ -32,13 +32,13 @@ export function ConfirmDialog() {
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel onClick={() => resolveConfirm(false)}>
-            {opts?.cancelLabel || t("取消", "Cancel")}
+            {opts?.cancelLabel || msg.app.actions.cancel}
           </AlertDialogCancel>
           <AlertDialogAction
             variant={opts?.danger ? "destructive" : "default"}
             onClick={() => resolveConfirm(true)}
           >
-            {opts?.confirmLabel || t("确认", "Confirm")}
+            {opts?.confirmLabel || msg.app.actions.confirm}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
