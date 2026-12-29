@@ -41,6 +41,7 @@ type App struct {
 	plans    map[string]bool
 	opening  map[string]bool // bootstrap callbacks not yet handed to the stream reader
 	slots    int
+	holds    map[string]int // remaining calls per admitted account, protected by mu
 	updating bool
 }
 
@@ -135,6 +136,9 @@ func migrate(db *sql.DB) error {
 			if _, err := tx.Exec(schema); err != nil {
 				return err
 			}
+		}
+		if _, err := tx.Exec(`UPDATE results SET data=json_set(data,'$.reason','interrupted','$.error','interrupted') WHERE json_extract(data,'$.reason')='collecting' AND job IN (SELECT id FROM jobs WHERE json_extract(data,'$.status')='running')`); err != nil {
+			return err
 		}
 		_, e := tx.Exec(`UPDATE jobs SET data=json_set(data,'$.status','interrupted','$.finished',?) WHERE json_extract(data,'$.status')='running'`, now())
 		return e

@@ -715,8 +715,7 @@ dialog::backdrop { background: rgba(8, 10, 14, 0.5); }
 .sample-list { display: flex; flex-direction: column; gap: 9px; }
 .sample-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); }
 .sample-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12px; }
-.sample-index { font-size: 11px; color: var(--faint); }
-.sample-model { overflow-wrap: anywhere; }
+.sample-model, .sample-actual, .sample-meta, .round-row { overflow-wrap: anywhere; }
 .sample-actual { color: var(--muted); }
 .sample-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11.5px; color: var(--muted); }
 .sample-details summary { font-size: 12px; font-weight: 550; color: var(--accent-ink); cursor: pointer; }
@@ -901,7 +900,7 @@ dialog::backdrop { background: rgba(8, 10, 14, 0.5); }
 .timeline-row:hover { background: var(--surface-2); }
 .timeline-row .pill { justify-self: start; }
 .timeline-row .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.finding { grid-template-columns: 92px 96px minmax(0, 1fr) auto 16px; }
+.finding { grid-template-columns: 92px auto minmax(0, 1fr) minmax(0, auto) 16px; }
 .finding-list .finding:first-child { border-top: 0; }
 .finding-name { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .seg-row { margin-bottom: 10px; }
@@ -949,7 +948,8 @@ dialog::backdrop { background: rgba(8, 10, 14, 0.5); }
   .hero-main { flex-basis: calc(100% - 60px); }
   .hero .btn { width: 100%; }
   .finding { grid-template-columns: 82px auto minmax(0, 1fr); }
-  .finding > .mono, .finding > .icon { display: none; }
+  .finding > .mono { grid-column: 2 / -1; font-size: 11.5px; }
+  .finding > .icon { display: none; }
   .job { flex-wrap: wrap; gap: 6px 10px; }
   .job .progress { order: 5; flex-basis: 100%; }
 }
@@ -1017,6 +1017,25 @@ const ERROR_TEXT = {
   patch_unavailable: ['无法写入宿主凭据，请检查管理接口与网络。', 'Could not patch the host credential. Check the management endpoint and network.'],
   invalid_endpoint: ['管理接口地址无效（必须是回环地址）。', 'The management endpoint URL is invalid (loopback required).'],
   notification_failed: ['测试通知发送失败，请检查通道环境变量与网络。', 'The test notification failed. Check the channel environment variables and network.'],
+  budget: ['今日剩余预算不足，已跳过。预算在 UTC 零点重置。', 'Skipped due to insufficient budget. The daily limit resets at midnight UTC.'],
+  timeout: ['单次请求超时。', 'Request timed out.'],
+  upstream: ['上游请求出错。', 'Upstream request failed.'],
+  invalid_event: ['流事件无法解析。', 'Invalid stream event.'],
+  response_failed: ['上游返回失败事件。', 'Upstream reported a failed response.'],
+  response_too_large: ['响应过大。', 'Response too large.'],
+  connection_reset: ['上游连接被重置。', 'Upstream connection reset.'],
+  connection_closed: ['上游连接已关闭。', 'Upstream connection closed.'],
+  unexpected_eof: ['响应流意外结束。', 'Response stream ended unexpectedly.'],
+  server_error: ['上游服务出错。', 'Upstream server error.'],
+  overloaded: ['上游服务繁忙。', 'Upstream overloaded.'],
+  cancelled: ['检测已取消。', 'Check cancelled.'],
+  config_changed: ['配置已改变，本次结果不参与调权。', 'Configuration changed. This check does not affect priority.'],
+  incomplete: ['响应未完成。', 'Incomplete response.'],
+  interrupted: ['检测已中断，保留已完成轮次。', 'Check interrupted. Completed rounds were saved.'],
+  rank_failed: ['本轮未能生成排名。', 'No ranking for this round.'],
+  insufficient_samples: ['有效指纹样本不足。', 'Too few valid fingerprint samples.'],
+  disagreement: ['各轮指纹首选不一致。', 'Fingerprint rounds disagree.'],
+  low_confidence: ['相对概率未达到阈值。', 'Relative probability below threshold.'],
   bank_unavailable: ['参考库不可用。', 'The reference bank is unavailable.'],
   restore_incomplete: ['部分账号未能恢复，请稍后重试。', 'Some accounts could not be restored. Try again shortly.'],
   not_owned: ['该账号当前不由插件接管。', 'This account is not currently managed by the plugin.'],
@@ -1140,7 +1159,7 @@ function detectLang() {
 /* ---------- state ---------- */
 
 const CONFIG_DEFAULTS = {
-  test: { mode: 'adaptive', audio_model: '', model: '', audio_count: 1, rounds: 3 },
+  test: { mode: 'adaptive', audio_model: '', model: '', audio_count: 1, rounds: 1 },
   concurrency: 2, budget: 0, timeout: 120, period: 12, skip_disabled: true, skip_cooling: true,
   on_start: false, retention: 90, action: 'record', paused: false, priority: -100, threshold: 0.8,
   min_samples: 3, bad_count: 2, good_count: 2, gap: 5, allow_audio: false, allow_version: false,
@@ -1217,7 +1236,7 @@ const state = {
 
 const LABELS = {
   health: {
-    unknown: ['未检测', 'Not checked', 'grey'],
+    unknown: ['尚未确认', 'Unconfirmed', 'grey'],
     healthy: ['正常', 'Healthy', 'green'],
     suspect: ['可疑', 'Suspect', 'amber'],
     degraded: ['异常', 'Abnormal', 'red'],
@@ -1232,7 +1251,8 @@ const LABELS = {
     conflict: ['冲突', 'Conflict', 'red'],
   },
   verdict: {
-    matched: ['符合', 'Matched', 'green'],
+    matched: ['指纹符合', 'Fingerprint match', 'green'],
+    screened: ['初筛通过', 'Audio passed', 'blue'],
     version_drift: ['版本不同', 'Different version', 'amber'],
     family_mismatch: ['不是同系列', 'Different family', 'red'],
     model_mismatch: ['模型不符', 'Model mismatch', 'red'],
@@ -1261,6 +1281,8 @@ const LABELS = {
   jobStatus: {
     running: ['运行中', 'Running', 'blue'],
     completed: ['已完成', 'Completed', 'green'],
+    partial: ['部分完成', 'Partially completed', 'amber'],
+    skipped: ['预算不足，已跳过', 'Skipped for budget', 'amber'],
     cancelled: ['已取消', 'Cancelled', 'grey'],
     interrupted: ['已中断', 'Interrupted', 'amber'],
     failed: ['失败', 'Failed', 'red'],
@@ -1289,7 +1311,7 @@ const LABELS = {
 /* One-line explanations, shown on hover. */
 const TIPS = {
   health: {
-    unknown: ['还没有可用的检测结果。', 'No usable result yet.'],
+    unknown: ['尚无足够的有效证据确认账号状态。', 'Not enough valid evidence to confirm account health.'],
     suspect: ['出现过异常，但次数还不够确认。', 'An anomaly was seen but is not confirmed yet.'],
     degraded: ['多次检测都异常，已经确认。', 'Confirmed by repeated abnormal checks.'],
     recovering: ['最近检测正常，再确认几次就算恢复。', 'Recent checks passed. A few more confirm recovery.'],
@@ -1303,6 +1325,7 @@ const TIPS = {
   },
   verdict: {
     matched: ['回答特征和目标模型一致。', 'Responses match the target model.'],
+    screened: ['仅音频初筛通过，未做指纹识别。', 'Only the audio screen passed. No fingerprint was collected.'],
     version_drift: ['是同一模型，但版本日期不同。', 'Same model, different dated version.'],
     family_mismatch: ['更像另一个系列的模型。', 'Looks like a different model family.'],
     model_mismatch: ['更像同系列的另一个模型。', 'Looks like another model in the family.'],
@@ -1403,6 +1426,41 @@ function fmtPercent(value, digits = 1) {
   if (pct === null) return '—';
   const rounded = Math.round(pct * Math.pow(10, digits)) / Math.pow(10, digits);
   return (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(digits)) + '%';
+}
+
+function probabilityLabel(value) {
+  if (!(value > 0)) return '—';
+  if (value < 0.0001) return '<0.01%';
+  if (value > 0.9999 && value < 1) return '>99.99%';
+  return fmtPercent(value, 2);
+}
+
+function isScreened(r) {
+  return r.screened || r.reason === 'audio_correct' || r.verdict === 'screened';
+}
+
+function checkError(code) {
+  const entry = ERROR_TEXT[code];
+  return entry ? t(entry[0], entry[1]) : code;
+}
+
+function inProgress(r) {
+  return r.reason === 'collecting';
+}
+
+function resultBadge(r) {
+  if (inProgress(r)) return enumPill('jobStatus', 'running');
+  if (r.error === 'budget') return pill(t('预算不足', 'Low budget'), 'amber', checkError(r.error));
+  if (r.partial && r.top) return pill(t('部分指纹', 'Partial fingerprint'), 'amber', t('仅供参考，不计入调权。', 'For reference only. No priority vote.'));
+  if (r.error === 'timeout') return pill(t('超时', 'Timed out'), 'red');
+  return enumPill('verdict', isScreened(r) ? 'screened' : r.verdict);
+}
+
+function fingerprintLabel(r) {
+  if (isScreened(r)) return t('未查指纹', 'No fingerprint check');
+  if (r.error === 'disagreement') return t('各轮不一致', 'Mixed rounds');
+  if (!r.top) return t('无指纹排名', 'No fingerprint ranking');
+  return r.top + (r.probability ? ' · ' + probabilityLabel(r.probability) : '');
 }
 
 function fmtScore(value) {
@@ -1518,7 +1576,7 @@ function normalizeTest(raw) {
     audio_model: src.audio_model === undefined || src.audio_model === null ? '' : String(src.audio_model),
     model: src.model === undefined || src.model === null ? '' : String(src.model),
     audio_count: clampInt(src.audio_count, 1, 10, 1),
-    rounds: clampInt(src.rounds, 1, 12, 3),
+    rounds: clampInt(src.rounds, 1, 12, 1),
   };
 }
 
@@ -1618,6 +1676,7 @@ function normalizeJob(raw) {
     finished: int(src.finished, 0),
     plan_id: String(src.plan_id || ''),
     failed: int(src.failed, 0),
+    skipped: int(src.skipped, 0),
   };
 }
 
@@ -2245,13 +2304,13 @@ function dataLists(scope) {
 /* Presets cover method, rounds and audio count together. Raw fields live under Custom. */
 const TEST_PRESETS = {
   quick: { mode: 'fingerprint_only', rounds: 1, audio_count: 1 },
-  smart: { mode: 'adaptive', rounds: 3, audio_count: 1 },
+  smart: { mode: 'adaptive', rounds: 1, audio_count: 1 },
   full: { mode: 'full', rounds: 3, audio_count: 1 },
 };
 const PRESET_TEXT = {
-  smart: ['智能（推荐）', 'Smart (recommended)', '正常时很省，可疑时细查', 'Light when fine, thorough when not'],
-  quick: ['快速', 'Quick', '先看个大概', 'A first look'],
-  full: ['全面', 'Full', '音频和指纹都查', 'Audio and fingerprint'],
+  smart: ['智能（推荐）', 'Smart (recommended)', '先筛音频，按需查 1 轮指纹', 'Audio first, 1 fingerprint round if needed'],
+  quick: ['快速', 'Quick', '仅查 1 轮指纹', '1 fingerprint round only'],
+  full: ['全面', 'Full', '音频和 3 轮指纹', 'Audio and 3 fingerprint rounds'],
   custom: ['自定义', 'Custom', '自己选方式和轮数', 'Pick method and rounds'],
 };
 const MODE_TEXT = {
@@ -2274,18 +2333,28 @@ function audioAllowed(scope, model) {
   return arr(cfg.audio_models).includes(String(model || '').trim());
 }
 
-/* [fewest, most] model calls per account. */
+/* One optional replacement for an invalid fingerprint sample per account. */
 function testCalls(test, scope) {
   const audio = test.mode !== 'fingerprint_only' && audioAllowed(scope, test.audio_model) ? clampInt(test.audio_count, 1, 10, 1) : 0;
-  const prints = test.mode === 'audio_only' ? 0 : 3 * clampInt(test.rounds, 1, 12, 3);
-  return [test.mode === 'adaptive' && audio ? audio : audio + prints, audio + prints];
+  const rounds = test.mode === 'audio_only' ? 0 : clampInt(test.rounds, 1, 12, 1);
+  const base = audio + 3 * rounds;
+  return { audio, rounds, base, max: base + (rounds ? 1 : 0) };
 }
 
 function testNote(scope, test) {
-  const [low, high] = testCalls(test, scope);
-  if (!high) return t('这个模型没有开启音频检测，请换一种方式。', 'Audio checks are off for this model. Pick another method.');
-  const range = low === high ? String(high) : low + '–' + high;
-  return t('每个账号约 ' + range + ' 次模型调用，会消耗真实额度', 'About ' + range + ' model calls per account, using real quota');
+  const { audio, rounds, base, max } = testCalls(test, scope);
+  if (!max) return t('这个模型没有开启音频检测，请换一种方式。', 'Audio checks are off for this model. Pick another method.');
+  const parts = [];
+  if (audio) parts.push(t('音频 ' + audio + ' 次', audio + ' audio'));
+  if (rounds) {
+    if (test.mode === 'adaptive' && audio) parts.push(t('按需复核', 'as needed'));
+    parts.push(t('指纹 ' + rounds + ' 轮 × 3 次', rounds + ' × 3 fingerprint calls'));
+    parts.push(t('无效样本最多补采 1 次', 'up to 1 replacement for an invalid sample'));
+  }
+  const limit = scope === 'settings' ? state.settingsDraft?.budget : state.config.budget;
+  const remaining = Math.max(0, limit - state.requestsToday);
+  if (limit > 0 && remaining < base) parts.push(t('今日仅剩 ' + remaining + ' 次，预算不足时会跳过', remaining + ' left today, checks may be skipped'));
+  return t('每个账号预留 ' + base + ' 次，最多调用 ' + max + ' 次，按实际调用扣减', 'Reserve ' + base + ' calls per account, up to ' + max + '. Only actual calls are charged.') + ' · ' + parts.join(' · ');
 }
 
 function updateTestNote(scope) {
@@ -2316,7 +2385,7 @@ function testFields(scope, test) {
     + labelled(idp + 'model', t('目标模型', 'Target model'), t('检查账号实际给的是不是这个模型。名称要和 CPA 里的一致。', 'Checks whether the account really serves this model. Use the name shown in CPA.'), model('model', 'dl-models-'))
     + (custom ? labelled(idp + 'mode', t('方式', 'Method'), t('音频：让模型听提示音，调用少。指纹：对比回答数字的习惯，更准但调用多。', 'Audio: the model listens to beeps, few calls. Fingerprint: compares how it answers with numbers, more accurate but more calls.'),
         '<span class="select-wrap"><select id="' + idp + 'mode" class="select" ' + attr('mode') + '>' + MODES.map((mode) => '<option value="' + mode + '"' + (test.mode === mode ? ' selected' : '') + '>' + esc(t(MODE_TEXT[mode][0], MODE_TEXT[mode][1])) + '</option>').join('') + '</select></span>')
-      + labelled(idp + 'rounds', t('指纹轮数', 'Fingerprint rounds'), t('1–12 轮，每轮调用 3 次。一般 3 轮就够。', '1–12 rounds, 3 calls each. 3 rounds is usually enough.'), number('rounds', 12))
+      + labelled(idp + 'rounds', t('指纹轮数', 'Fingerprint rounds'), t('1–12 轮，每轮调用 3 次。', '1–12 rounds, 3 calls each.'), number('rounds', 12))
       + labelled(idp + 'audio_count', t('音频次数', 'Audio samples'), t('1–10 次。', '1–10.'), number('audio_count', 10)) : '')
     + (custom || test.model !== test.audio_model ? labelled(idp + 'audio_model', t('音频用的模型', 'Audio model'), t('一般和目标模型相同。', 'Usually the same as the target model.'), model('audio_model', 'dl-audio-')) : '')
     + '</div><p class="hint" id="' + idp + 'note" aria-live="polite">' + esc(testNote(scope, test)) + '</p>' + dataLists(scope) + '</div>';
@@ -2336,7 +2405,7 @@ function buildTest(test) {
     audio_model: String(src.audio_model || '').trim(),
     model: String(src.model || '').trim(),
     audio_count: clampInt(src.audio_count, 1, 10, 1),
-    rounds: clampInt(src.rounds, 1, 12, 3),
+    rounds: clampInt(src.rounds, 1, 12, 1),
   };
 }
 
@@ -2400,6 +2469,7 @@ function resultValueHtml(value) {
     const d = toDate(value);
     if (d) return esc(fmtTime(value));
   }
+  if (text === 'matched') return pill(t('通过', 'Passed'), 'green', t('可能仅通过音频初筛。请查看记录确认指纹。', 'May include audio-only passes. See history for fingerprints.'));
   return enumPill('verdict', text);
 }
 
@@ -2517,7 +2587,7 @@ function loadTimeline(id) {
   api('history', { account: id, limit: 12 }).then(({ rows }) => {
     if (!timeline?.isConnected) return;
     timeline.insertAdjacentHTML('beforeend', arr(rows).length
-      ? rows.map((r) => '<button type="button" class="timeline-row" data-action="detail" data-id="' + esc(r.id) + '"><span class="muted">' + esc(fmtShortTime(r.time)) + '</span>' + enumPill('verdict', r.verdict) + '<span class="mono">' + esc(r.model) + '</span></button>').join('')
+      ? rows.map((r) => '<button type="button" class="timeline-row" data-action="detail" data-id="' + esc(r.id) + '"><span class="muted">' + esc(fmtShortTime(r.time)) + '</span>' + resultBadge(r) + '<span class="mono">' + esc(fingerprintLabel(r)) + '</span></button>').join('')
       : '<p class="hint">' + esc(t('还没有检测过', 'Not checked yet')) + '</p>');
   }).catch(() => timeline?.append(t('加载失败', 'Load failed')));
 }
@@ -2571,16 +2641,16 @@ function jobRow(job) {
   const total = Math.max(0, num(job.total));
   const done = Math.min(total, Math.max(0, num(job.done)));
   const running = job.status === 'running';
-  const canRetry = !running && (job.failed > 0 || job.status === 'failed' || job.status === 'interrupted');
+  const canRetry = !running && (job.failed + job.skipped > 0 || ['partial', 'failed', 'interrupted'].includes(job.status));
   const attrs = 'data-id="' + esc(job.id) + '"' + (state.busy['job:' + job.id] ? ' disabled' : '');
   const plan = state.plans.find((p) => p.id === job.plan_id);
   return '<article class="job">' + enumPill('jobStatus', job.status)
     + '<span class="job-name" title="' + esc(job.id) + '">' + esc(plan ? plan.name : labelOf('source', job.source)) + '</span>'
     + (running ? '<div class="progress" role="progressbar" aria-label="' + esc(t('进度', 'Progress')) + '" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + done + '"><span style="width:' + (total ? Math.round(done / total * 100) : 0) + '%"></span></div>' : '')
-    + '<span class="job-count">' + esc(running ? done + ' / ' + total : t(total + ' 个账号', total + ' accounts')) + (job.failed ? '<span class="bad"> · ' + esc(t(job.failed + ' 个失败', job.failed + ' failed')) + '</span>' : '') + '</span>'
+    + '<span class="job-count">' + esc(running ? done + ' / ' + total : t(total + ' 个账号', total + ' accounts')) + (job.failed ? '<span class="bad"> · ' + esc(t(job.failed + ' 个未完成', job.failed + ' unfinished')) + '</span>' : '') + (job.skipped ? esc(t(' · 预算跳过 ' + job.skipped, ' · skipped for budget ' + job.skipped)) : '') + '</span>'
     + '<span class="job-time">' + esc(fmtShortTime(job.started)) + '</span><div class="job-actions">'
     + (running ? '<button type="button" class="btn sm" data-action="cancel-job" ' + attrs + '>' + esc(t('取消', 'Cancel')) + '</button>' : '')
-    + (canRetry ? '<button type="button" class="btn sm" data-action="retry-job" ' + attrs + '>' + esc(t('重试失败的', 'Retry failed')) + '</button>' : '') + '</div></article>';
+    + (canRetry ? '<button type="button" class="btn sm" data-action="retry-job" data-tip="' + esc(t('指纹出错的账号会重新查指纹。重试不计入调权。', 'Failed fingerprints restart at the fingerprint stage. Retries do not affect priority.')) + '" ' + attrs + '>' + esc(t('重试未完成项', 'Retry unfinished')) + '</button>' : '') + '</div></article>';
 }
 
 function jobsInner() {
@@ -2602,7 +2672,7 @@ function manualView() {
   const running = hasRunningJob();
   const subs = uniqueValues(state.accounts.map((a) => a.subscription));
   const select = (attrs, label, options, value) => '<span class="select-wrap"><select class="select" ' + attrs + ' aria-label="' + esc(label) + '">' + options.map(([v, text]) => '<option value="' + esc(v) + '"' + (value === v ? ' selected' : '') + '>' + esc(text) + '</option>').join('') + '</select></span>';
-  const filters = [['all', t('全部状态', 'Any status')], ['selected', t('已选', 'Selected')], ['flagged', t('需要关注', 'Needs attention')], ['unknown', t('未检测', 'Not checked')], ['healthy', t('正常', 'Healthy')], ['disabled', t('已停用', 'Disabled')], ['cooling', t('冷却中', 'Cooling')]];
+  const filters = [['all', t('全部状态', 'Any status')], ['selected', t('已选', 'Selected')], ['flagged', t('需要关注', 'Needs attention')], ['unknown', t('尚未确认', 'Unconfirmed')], ['healthy', t('正常', 'Healthy')], ['disabled', t('已停用', 'Disabled')], ['cooling', t('冷却中', 'Cooling')]];
   return pageHead(t('检测', 'Check'), '<button type="button" id="runManualBtn" class="btn primary" data-action="run-manual"' + (!count || state.busy.run ? ' disabled' : '') + '>' + ic('play', 14) + '<span class="run-label">' + esc(t('开始检测', 'Start') + (count ? ' (' + count + ')' : '')) + '</span></button>')
     + guardBanner() + (running ? jobsPanel() : '')
     + '<section class="panel">' + panelHead(t('怎么查', 'Method'), '', state.manualTestTouched ? '<button type="button" class="btn ghost sm" data-action="reset-manual-test">' + esc(t('恢复默认', 'Use defaults')) + '</button>' : '')
@@ -2645,6 +2715,7 @@ function planCard(plan) {
     + '<label class="switch"><input type="checkbox" id="plan-switch-' + id + '" data-plan-switch="' + id + '"' + (plan.enabled ? ' checked' : '') + busy('plan-toggle') + ' aria-label="' + esc(t('启用 ', 'Enable ') + plan.name) + '"></label></div>'
     + '<p class="plan-when">' + esc(planTimingText(plan)) + '</p>'
     + '<p class="plan-what">' + esc(planScopeText(plan)) + ' · ' + esc(testPreset(plan.test) === 'quick' ? t('快速', 'Quick') : labelOf('mode', plan.test.mode)) + ' · <span class="mono">' + esc(plan.test.model || '—') + '</span></p>'
+    + '<p class="hint">' + esc(testNote('plan', plan.test)) + '</p>'
     + '<div class="plan-foot"><span class="muted">' + esc(status) + '</span><div class="plan-actions">'
     + '<button type="button" class="btn sm" data-action="start-plan" data-id="' + id + '"' + busy('plan-start') + '>' + esc(t('立即运行', 'Run now')) + '</button>'
     + '<button type="button" class="btn sm" data-action="edit-plan" data-id="' + id + '">' + esc(t('编辑', 'Edit')) + '</button>'
@@ -3025,7 +3096,7 @@ function panelAdvanced(cfg) {
     + group(t('运行', 'Running'),
       numRow('period', t('定期细查', 'Periodic deep check'), t('智能检测连续通过这么多次音频后，做一次指纹。0 表示不做。', 'Smart checks run a fingerprint after this many audio passes. 0 turns it off.'), '次', 'passes', 0, 10000)
       + numRow('concurrency', t('同时检测', 'Parallel checks'), t('最多同时检测几个账号，1–32。', 'Accounts checked at once, 1–32.'), '个', 'accounts', 1, 32)
-      + numRow('timeout', t('单次超时', 'Request timeout'), t('1–900 秒。', '1–900 seconds.'), '秒', 'sec', 1, 900)
+      + numRow('timeout', t('单次超时', 'Request timeout'), t('每次请求从发起到接收完整响应的时间上限，1–900 秒。', '1–900 seconds per request, including the full stream.'), '秒', 'sec', 1, 900)
       + numRow('retention', t('记录保留', 'Keep history'), t('更早的记录会自动删除。', 'Older records are deleted automatically.'), '天', 'days', 1, 3650)
       + switchRow('on_start', t('启动后运行计划', 'Run plans on startup'), t('CPA 启动后先查一次', 'Check once after CPA starts')))
     + group(t('模型与参考库', 'Models and reference bank'),
@@ -3253,7 +3324,7 @@ function trendChart(rows) {
       const height = (value / maxTotal) * plotH;
       y -= height;
       return '<rect class="' + cls + '" x="' + x.toFixed(2) + '" y="' + y.toFixed(2) + '" width="' + barW.toFixed(2) + '" height="' + Math.max(0.5, height).toFixed(2) + '" rx="1"><title>'
-        + esc(fmtTime(row.time) + ' · ' + t('总数', 'total') + ' ' + rawTotal + ' · ' + t('异常', 'bad') + ' ' + rawBad + ' · ' + t('匹配', 'matched') + ' ' + rawMatched)
+        + esc(fmtTime(row.time) + ' · ' + t('总数', 'total') + ' ' + rawTotal + ' · ' + t('异常', 'bad') + ' ' + rawBad + ' · ' + t('指纹符合', 'fingerprint matches') + ' ' + rawMatched)
         + '</title></rect>';
     };
     bars.push(segment(rawMatched, 'trend-matched'));
@@ -3279,7 +3350,7 @@ function trendChart(rows) {
   const svg = '<svg class="trend-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(t('检测趋势图', 'Test trend chart')) + '">' + grid + bars.join('') + labels + '</svg>';
   const statsHtml = '<div class="trend-stats">'
     + '<div class="trend-stat"><span>' + esc(t('总数', 'Total')) + '</span><strong class="mono">' + esc(fmtCount(stats.total)) + '</strong></div>'
-    + '<div class="trend-stat"><span>' + esc(t('匹配', 'Matched')) + '</span><strong class="mono good">' + esc(fmtCount(stats.matched)) + '</strong></div>'
+    + '<div class="trend-stat"><span>' + esc(t('指纹符合', 'Fingerprint matches')) + '</span><strong class="mono good">' + esc(fmtCount(stats.matched)) + '</strong></div>'
     + '<div class="trend-stat"><span>' + esc(t('异常', 'Bad')) + '</span><strong class="mono bad">' + esc(fmtCount(stats.bad)) + '</strong></div>'
     + '<div class="trend-stat"><span>' + esc(t('异常率', 'Bad rate')) + '</span><strong class="mono">' + esc(stats.total ? Math.round((stats.bad / stats.total) * 1000) / 10 + '%' : '—') + '</strong></div>'
     + '</div>';
@@ -3293,7 +3364,7 @@ function historyTrendPanel() {
   else if (h.trendError) body = '<div class="banner error">' + ic('alert', 16) + '<span>' + esc(h.trendError) + '</span></div>';
   else if (!h.trend.length) body = emptyState('activity', t('暂无趋势数据', 'No trend data'), '');
   else body = trendChart(h.trend);
-  return '<section class="panel trend-panel"><div class="panel-head"><h2>' + esc(t('趋势', 'Trend')) + '</h2><div class="trend-legend"><span><i class="lg matched"></i>' + esc(t('符合', 'Matched')) + '</span><span><i class="lg bad"></i>' + esc(t('异常', 'Bad')) + '</span><span><i class="lg other"></i>' + esc(t('其他', 'Other')) + '</span></div></div>'
+  return '<section class="panel trend-panel"><div class="panel-head"><h2>' + esc(t('趋势', 'Trend')) + '</h2><div class="trend-legend"><span><i class="lg matched"></i>' + esc(t('指纹符合', 'Fingerprint matches')) + '</span><span><i class="lg bad"></i>' + esc(t('异常', 'Bad')) + '</span><span><i class="lg other"></i>' + esc(t('其他', 'Other')) + '</span></div></div>'
     + '<div class="panel-body">' + body + '</div></section>';
 }
 
@@ -3302,10 +3373,10 @@ function historyRow(result) {
   const changed = Number(r.priority_before) !== Number(r.priority_after);
   return '<tr><td class="nowrap">' + esc(fmtTime(r.time)) + '</td>'
     + '<td><span class="cell-strong" title="' + esc(r.account || '') + '">' + esc(r.name || acctLabel(r.account) || '—') + '</span></td>'
-    + '<td><div class="cell-pills">' + enumPill('verdict', r.verdict) + (r.error ? pill(t('出错', 'Error'), 'red', r.error) : '')
+    + '<td><div class="cell-pills">' + resultBadge(r) + (r.error && r.partial && r.top && !inProgress(r) ? pill(checkError(r.error), 'grey') : '')
     + (changed ? pill(t('优先级 ', 'Priority ') + r.priority_before + ' → ' + r.priority_after, 'amber') : '') + '</div></td>'
     + '<td class="mono">' + esc(r.model || '—') + '</td>'
-    + '<td class="mono">' + esc(r.top || r.actual || '—') + (r.top && r.probability ? ' <span class="muted">' + esc(fmtPercent(r.probability)) + '</span>' : '') + '</td>'
+    + '<td class="mono">' + esc(fingerprintLabel(r)) + '</td>'
     + '<td class="nowrap muted">' + esc(r.source ? labelOf('source', r.source) : '—') + '</td>'
     + '<td class="cell-actions"><button type="button" class="btn sm" data-action="detail" data-id="' + esc(r.id) + '">' + esc(t('详情', 'Details')) + '</button></td></tr>';
 }
@@ -3334,7 +3405,7 @@ function historyResultsPanel() {
   const end = h.offset + h.rows.length;
   return '<section class="panel results-panel">' + panelHead(t('检测结果', 'Results'))
     + '<div class="table-wrap"><table class="data-table"><thead><tr>'
-    + [t('时间', 'Time'), t('账号', 'Account'), t('结果', 'Result'), t('目标模型', 'Target model'), t('最像', 'Closest match'), t('来源', 'Source')].map((label) => '<th>' + esc(label) + '</th>').join('')
+    + [t('时间', 'Time'), t('账号', 'Account'), t('结果', 'Result'), t('目标模型', 'Target model'), t('指纹首选', 'Top fingerprint'), t('来源', 'Source')].map((label) => '<th>' + esc(label) + '</th>').join('')
     + '<th><span class="sr-only">' + esc(t('操作', 'Actions')) + '</span></th>'
     + '</tr></thead><tbody>' + h.rows.map(historyRow).join('') + '</tbody></table></div>'
     + historyPager(start, end) + '</section>';
@@ -3455,29 +3526,57 @@ function candidatesHtml(candidates) {
     const width = pct === null ? 0 : Math.max(0, Math.min(100, pct));
     return '<div class="cand-row"><span class="mono cand-model">' + esc(cand.model || '—') + '</span>'
       + '<span class="cand-bar" aria-hidden="true"><span style="width:' + width.toFixed(1) + '%"></span></span>'
-      + '<span class="mono cand-pct">' + esc(fmtPercent(cand.probability)) + '</span>'
+      + '<span class="mono cand-pct">' + esc(probabilityLabel(cand.probability)) + '</span>'
       + '<span class="mono cand-score muted" title="' + esc(t('分数', 'Score')) + '">' + esc(fmtScore(cand.score)) + '</span></div>';
   }).join('') + '</div>';
 }
 
+function roundsHtml(result) {
+  const rounds = arr(result.rounds);
+  if (!rounds.length) return '';
+  const scored = rounds.filter((r) => r.top).length;
+  const count = scored + ' / ' + (result.planned_rounds || rounds.length);
+  return '<section class="detail-section"><h4>' + esc(t('指纹轮次 · 已评分 ', 'Fingerprint rounds · scored ') + count) + '</h4>'
+    + rounds.map((r) => '<div class="timeline-row round-row"><span>' + esc(t('第 ' + r.round + ' 轮', 'Round ' + r.round)) + '</span>'
+      + pill(t('有效 ', 'Valid ') + r.valid + '/3', r.top ? 'blue' : 'grey')
+      + '<span>' + esc(r.error ? checkError(r.error) : fingerprintLabel(r)) + '</span></div>').join('') + '</section>';
+}
+
 function samplesHtml(samples) {
   if (!samples.length) return '<p class="muted">' + esc(t('没有记录样本。', 'No samples recorded.')) + '</p>';
-  return '<div class="sample-list">' + samples.map((sample, index) => {
+  let fingerprints = 0;
+  let audio = 0;
+  return '<div class="sample-list">' + samples.map((sample) => {
     const kind = String(sample.kind || '');
     const outcome = String(sample.outcome || '');
-    const outcomeHtml = outcome ? (LABELS.audio[outcome] && (kind === 'audio' || kind === '') ? enumPill('audio', outcome) : pill(outcome, 'grey')) : '';
-    const kindHtml = kind ? (LABELS.kind[kind] ? enumPill('kind', kind) : pill(kind, 'grey')) : '';
-    return '<article class="sample-card"><div class="sample-head"><span class="sample-index mono">#' + esc(index + 1) + '</span>' + kindHtml
-      + (sample.model ? '<span class="mono sample-model">' + esc(sample.model) + '</span>' : '')
-      + (sample.actual ? '<span class="sample-actual">→ <span class="mono">' + esc(sample.actual) + '</span></span>' : '')
+    let position = '';
+    if (kind === 'fingerprint') {
+      const round = sample.round || Math.floor(fingerprints / 3) + 1;
+      const slot = sample.slot || fingerprints % 3 + 1;
+      if (!(sample.attempt > 1)) fingerprints++;
+      position = t('第 ' + round + ' 轮 · 样本 ' + slot + '/3', 'Round ' + round + ' · Sample ' + slot + '/3');
+      if (sample.attempt > 1) position += t(' · 补采', ' · Replacement');
+    } else if (kind === 'audio') {
+      audio++;
+      position = t('初筛 ' + audio, 'Screen ' + audio);
+    }
+    const outcomeHtml = outcome === 'accepted' ? pill(t('有效', 'Valid'), 'green')
+      : outcome === 'invalid' ? pill(t('无效', 'Invalid'), 'amber') : outcome ? enumPill('audio', outcome) : '';
+    return '<article class="sample-card"><div class="sample-head">' + enumPill('kind', kind) + '<strong>' + esc(position) + '</strong>'
+      + (sample.model ? '<span class="sample-model">' + esc(t('请求 ', 'Requested ')) + '<span class="mono">' + esc(sample.model) + '</span></span>' : '')
+      + (sample.actual ? '<span class="sample-actual">' + esc(t('上游声明 ', 'Reported ')) + '<span class="mono">' + esc(sample.actual) + '</span></span>' : '')
       + (sample.language ? '<span class="pill grey">' + esc(sample.language) + '</span>' : '')
       + outcomeHtml + '</div>'
       + '<div class="sample-meta">'
-      + (sample.ttfb !== undefined && sample.ttfb !== null ? '<span>' + esc(t('首字延迟', 'TTFB')) + ': ' + esc(msLabel(sample.ttfb)) + '</span>' : '')
+      + (sample.expected_count ? '<span>' + esc(t('数字个数 ', 'Numbers ') + (sample.numbers || 0) + '/' + sample.expected_count) + '</span>' : '')
+      + (sample.ttfb > 0 ? '<span>' + esc(t('首包 ', 'TTFB ') + msLabel(sample.ttfb)) + '</span>' : '')
+      + (sample.received_bytes ? '<span>' + esc(t('收到 ', 'Received ') + fmtCount(sample.received_bytes) + ' B') + '</span>' : '')
+      + (sample.last_event ? '<span>' + esc(t('末事件 ', 'Last event ') + sample.last_event) + '</span>' : '')
+      + (sample.progress_ms ? '<span>' + esc(t('最后收包 ', 'Last payload at ') + msLabel(sample.progress_ms)) + '</span>' : '')
       + (sample.elapsed !== undefined && sample.elapsed !== null ? '<span>' + esc(t('耗时', 'Elapsed')) + ': ' + esc(msLabel(sample.elapsed)) + '</span>' : '')
       + (sample.tokens !== undefined && sample.tokens !== null ? '<span>Tokens: ' + esc(fmtCount(sample.tokens)) + '</span>' : '')
       + '</div>'
-      + (sample.error ? '<div class="banner error compact">' + ic('alert', 14) + '<span>' + esc(sample.error) + '</span></div>' : '')
+      + (sample.error || (sample.stream_error && outcome !== 'unsupported') ? '<div class="banner error compact">' + ic('alert', 14) + '<span>' + esc([checkError(sample.error), sample.stream_error !== sample.error && sample.stream_error].filter(Boolean).join(' · ')) + '</span></div>' : '')
       + ((sample.challenge || sample.answer) ? '<details class="sample-details"><summary>' + esc(t('查看题目与回答', 'Show challenge & answer')) + '</summary>'
         + (sample.challenge ? '<div class="sample-block"><div class="sample-block-label">' + esc(t('题目', 'Challenge')) + '</div><pre class="mono">' + esc(sample.challenge) + '</pre></div>' : '')
         + (sample.answer ? '<div class="sample-block"><div class="sample-block-label">' + esc(t('回答', 'Answer')) + '</div><pre class="mono">' + esc(sample.answer) + '</pre></div>' : '')
@@ -3492,15 +3591,17 @@ function detailContent(data) {
   const candidates = arr(data.candidates);
   const kv = (label, value) => (value === undefined || value === null || value === '') ? '' : '<div class="kv"><span class="kv-label">' + esc(label) + '</span><span class="kv-value">' + value + '</span></div>';
   const changed = Number(result.priority_before) !== Number(result.priority_after);
-  let summary = '<div class="detail-summary"><div class="detail-title">' + enumPill('verdict', result.verdict)
+  let summary = '<div class="detail-summary"><div class="detail-title">' + resultBadge(result)
     + '<h3>' + esc(result.name || acctLabel(result.account) || '—') + '</h3></div>'
     + '<div class="detail-when">' + esc(fmtTime(result.time, true)) + (result.source ? ' · ' + esc(labelOf('source', result.source)) : '') + '</div></div>';
-  if (result.error) summary += '<div class="banner error">' + ic('alert', 16) + '<div class="banner-body"><strong>' + esc(t('执行错误', 'Execution error')) + '</strong><p>' + esc(result.error) + '</p></div></div>';
+  if (result.error && !inProgress(result)) summary += '<div class="banner ' + (result.partial || result.error === 'budget' ? 'warn' : 'error') + '">' + ic('alert', 16) + '<span>' + esc(checkError(result.error)) + '</span></div>';
+  if (inProgress(result)) summary += '<p class="hint">' + esc(t('正在采集后续轮次。以下为当前进度。', 'Collecting more rounds. These results are preliminary.')) + '</p>';
+  else if (result.partial) summary += '<p class="hint">' + esc(t('本次证据不完整，已评分的轮次仅供参考，不计入调权。', 'Incomplete evidence. Scored rounds are for reference only and do not affect priority.')) + '</p>';
   const mono = (value) => value ? '<span class="mono">' + esc(value) + '</span>' : '';
   const meta = '<div class="kv-grid">'
+    + kv(t('指纹首选', 'Top fingerprint'), mono(fingerprintLabel(result)))
     + kv(t('目标模型', 'Target model'), mono(result.model))
-    + kv(t('最像', 'Closest match'), result.top ? mono(result.top) + (result.probability ? ' ' + esc(fmtPercent(result.probability)) : '') : '')
-    + kv(t('上游返回的名称', 'Name reported upstream'), mono(result.actual))
+    + kv(t('上游声明', 'Reported by upstream'), mono(result.actual))
     + kv(t('音频', 'Audio'), result.audio ? enumPill('audio', result.audio) : '')
     + kv(t('账号状态', 'Account status'), result.health ? enumPill('health', result.health) : '')
     + kv(t('优先级', 'Priority'), esc(changed ? result.priority_before + ' → ' + result.priority_after : result.priority_after))
@@ -3510,18 +3611,18 @@ function detailContent(data) {
     + kv(t('有效回答', 'Valid answers'), esc(result.valid ?? 0))
     + kv(t('最低相似度', 'Minimum similarity'), esc(fmtPercent(result.threshold)))
     + kv('Tokens', esc(fmtCount(result.tokens))) + kv(t('调用次数', 'Calls'), esc(fmtCount(result.requests)))
-    + kv(t('首字延迟', 'First token'), esc(msLabel(result.ttfb))) + kv(t('耗时', 'Elapsed'), esc(msLabel(result.elapsed)))
+    + kv(t('首包延迟', 'TTFB'), result.ttfb > 0 ? esc(msLabel(result.ttfb)) : '') + kv(t('耗时', 'Elapsed'), esc(msLabel(result.elapsed)))
     + kv(t('原因代码', 'Reason code'), mono(result.reason)) + kv(t('参考库版本', 'Bank version'), mono(result.version))
     + kv(t('账号 ID', 'Account ID'), mono(result.account)) + kv(t('结果 ID', 'Result ID'), mono(result.id)) + kv(t('任务 ID', 'Job ID'), mono(result.job)) + '</div>'
     + (data.test || data.config ? '<details class="raw-details"><summary>' + esc(t('当时的设置', 'Settings used')) + '</summary><pre class="mono raw-pre">' + esc(JSON.stringify({ test: data.test || null, config: data.config || null }, null, 2)) + '</pre></details>' : '');
   const previous=data.previous;
-  const delta=previous && previous.top && result.top && previous.version===result.version && previous.top===result.top && previous.probability && result.probability
+  const delta=previous && !previous.partial && !result.partial && previous.top && result.top && previous.version===result.version && previous.top===result.top && previous.probability && result.probability
      ? ' (' + ((result.probability-previous.probability)*100).toFixed(1) + t(' 个百分点',' pp') + ')' : '';
   const comparison=previous?'<section class="detail-section"><h4>'+t('和上次相比','Compared with last time')+'</h4><p>'+
-   esc(fmtTime(previous.time,true))+' · '+enumPill('verdict',previous.verdict)+' → '+enumPill('verdict',result.verdict)+'</p><p class="mono">'+esc(previous.top||previous.actual||'—')+' → '+esc(result.top||result.actual||'—')+esc(delta)+'</p>'+
+   esc(fmtTime(previous.time,true))+' · '+resultBadge(previous)+' → '+resultBadge(result)+'</p><p class="mono">'+esc(fingerprintLabel(previous))+' → '+esc(fingerprintLabel(result))+esc(delta)+'</p>'+
    (previous.version!==result.version?'<p class="hint">'+t('参考库版本不同，不比较概率。','Different reference versions; probabilities are not compared.')+'</p>':'')+'</section>':'';
-  return summary + meta + comparison
-    + '<section class="detail-section"><h4>' + esc(t('像哪些模型', 'Closest models')) + tip(t('只是在参考库内比较，不能证明真实身份。多轮时显示把握最小的一轮。', 'Compared within the reference bank only, not proof of identity. Shows the least certain round.')) + '</h4>' + candidatesHtml(candidates) + '</section>'
+  return summary + meta + roundsHtml(result) + comparison
+    + (candidates.length ? '<section class="detail-section"><h4>' + esc(t('指纹候选', 'Fingerprint candidates')) + tip(t('参考库内的相对概率，不能证明真实身份。多轮时显示首位概率最低的已评分轮次。', 'Relative probability within this bank only. Shows the scored round with the lowest top probability.')) + '</h4>' + candidatesHtml(candidates) + '</section>' : '')
     + fold('detail-samples', t('回答样本（' + samples.length + '）', 'Samples (' + samples.length + ')'), samplesHtml(samples)) + fold('detail-more', t('更多信息', 'More'), more);
 }
 
@@ -3560,12 +3661,12 @@ function openDetail(id) {
 
 /* ---------- export, clear ---------- */
 
-const CSV_COLUMNS = ['id', 'job', 'source', 'account', 'name', 'time', 'mode', 'model', 'actual', 'audio', 'verdict', 'reason', 'error', 'health', 'version', 'valid', 'top', 'probability', 'tokens', 'requests', 'ttfb', 'elapsed', 'threshold', 'priority_before', 'priority_after'];
+const CSV_COLUMNS = ['id', 'job', 'source', 'account', 'name', 'time', 'mode', 'model', 'actual', 'audio', 'verdict', 'reason', 'error', 'health', 'version', 'valid', 'top', 'probability', 'tokens', 'requests', 'ttfb', 'elapsed', 'threshold', 'priority_before', 'priority_after', 'screened', 'partial', 'planned_rounds', 'rounds'];
 
 function csvCell(value) {
   if (value === null || value === undefined) return '';
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  let text = String(value);
+  let text = Array.isArray(value) ? JSON.stringify(value) : String(value);
   if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
   if (/[",\n\r]/.test(text)) return '"' + text.replace(/"/g, '""') + '"';
   return text;
@@ -3617,7 +3718,7 @@ async function exportHistory(kind) {
       const page = arr(res.rows);
       total = Math.max(0, int(res.total, rows.length + page.length));
       if (!page.length) break;
-      rows.push(...page);
+      for (const row of page) rows.push({ ...row, screened: isScreened(row), partial: !!row.partial });
       offset += page.length;
       if (rows.length >= total || page.length < limit) break;
     }
@@ -3723,8 +3824,8 @@ function overviewAccountsPanel() {
 
 function findingRow(result) {
   const r = result && typeof result === 'object' ? result : {};
-  return '<button type="button" class="timeline-row finding" data-action="detail" data-id="' + esc(r.id) + '"><span class="muted">' + esc(fmtShortTime(r.time)) + '</span>' + enumPill('verdict', r.verdict)
-    + '<span class="finding-name">' + esc(r.name || acctLabel(r.account) || '—') + '</span><span class="mono muted">' + esc(r.model || '') + '</span>' + ic('chevron', 14, 'side') + '</button>';
+  return '<button type="button" class="timeline-row finding" data-action="detail" data-id="' + esc(r.id) + '"><span class="muted">' + esc(fmtShortTime(r.time)) + '</span>' + resultBadge(r)
+    + '<span class="finding-name">' + esc(r.name || acctLabel(r.account) || '—') + '</span><span class="mono">' + esc(fingerprintLabel(r)) + '</span>' + ic('chevron', 14, 'side') + '</button>';
 }
 
 function overviewLatestPanel() {
@@ -3881,16 +3982,26 @@ async function pollJobs() {
     if (finishedNow.length) {
       await loadState({ silent: true });
       if (state.tab === 'overview') loadOverview({ silent: true });
+      else state.overview.loaded = false;
+      if (state.tab === 'history' && !typingInView()) queryHistory();
+      else state.history.loaded = false;
+      const detail = state.detail?.data?.result;
+      if (detail && inProgress(detail) && finishedNow.some((job) => job.id === detail.job) && document.getElementById('detailDialog')?.open) openDetail(detail.id);
       for (const job of finishedNow) {
-        const okCount = Math.max(0, num(job.total) - num(job.failed));
+        const unfinished = num(job.failed) + num(job.skipped);
+        const okCount = Math.max(0, num(job.total) - unfinished);
         if (job.status === 'completed' && !job.failed) {
           toast(t('检测任务完成', 'Job completed'), 'success', t('共 ' + job.total + ' 个账号', job.total + ' accounts'));
+        } else if (job.status === 'skipped') {
+          toast(checkError('budget'), 'info');
+        } else if (job.status === 'partial') {
+          toast(t('任务部分完成', 'Job partially completed'), 'info', t('完成 ' + okCount + ' · 未完成 ' + unfinished, okCount + ' completed · ' + unfinished + ' unfinished'));
         } else if (job.status === 'cancelled') {
           toast(t('检测任务已取消', 'Job cancelled'), 'info');
         } else if (job.status === 'interrupted') {
           toast(t('检测任务已中断', 'Job interrupted'), 'error');
         } else {
-          toast(t('检测任务结束', 'Job finished'), job.failed ? 'error' : 'success', t('成功 ' + okCount + ' · 失败 ' + job.failed, okCount + ' ok · ' + job.failed + ' failed'));
+          toast(t('检测任务失败', 'Job failed'), 'error', job.failed ? t('未完成 ' + job.failed + ' 个账号', job.failed + ' unfinished accounts') : t('请检查操作记录。', 'Check the activity log.'));
         }
       }
       if (typingInView()) {
@@ -4040,7 +4151,7 @@ async function runTest(ids, options = {}) {
   const issue = validateTest(test);
   if (issue) { toast(issue, 'error'); return; }
   const apply = state.config.allow_manual && (options.apply === undefined ? !!state.manualApply : !!options.apply);
-  const maxCalls = list.length * testCalls(test, 'manual')[1];
+  const maxCalls = list.length * testCalls(test, 'manual').max;
   if (!maxCalls) { toast(testNote('manual', test), 'error'); return; }
   if (!await confirmDialog({title:t('开始检测','Start test'),message:t('已选 '+list.length+' 个账号，最多发起 '+maxCalls+' 次模型调用。',list.length+' accounts, up to '+maxCalls+' model calls.')+(apply?t('结果会计入账号状态。',' Results count toward account status.'):''),confirmLabel:t('开始','Start'),danger:apply&&state.config.action==='auto'}))return;
   await runAction('run', async () => {
@@ -4139,7 +4250,7 @@ async function retryJob(id) {
   await runAction('job:' + id, async () => {
     await api('retry', { id });
     await loadState({ silent: true });
-    toast(t('已重试失败账号', 'Failed accounts retried'));
+    toast(t('已启动重试，结果不计入调权', 'Retry started. Priority will not change.'));
     startJobsPolling();
   });
 }
@@ -4148,7 +4259,10 @@ async function startPlan(id) {
   const plan=state.plans.find(p=>p.id===id);
   if(!plan)return;
   const count=state.accounts.filter(a=>(!plan.include.length||plan.include.includes(a.id))&&!plan.exclude.includes(a.id)&&(!plan.subscription||plan.subscription===a.subscription)).length;
-  if(!await confirmDialog({title:t('立即执行巡检','Run inspection now'),message:t('计划「'+plan.name+'」覆盖 '+count+' 个账号。结果会计入账号状态。','Plan '+plan.name+' covers '+count+' accounts. Results count toward account status.'),confirmLabel:t('执行','Run')}))return;
+  const limit = count * testCalls(plan.test, 'plan').max;
+  if (!await confirmDialog({ title: t('立即执行巡检', 'Run inspection now'),
+    message: t('计划「' + plan.name + '」覆盖 ' + count + ' 个账号，最多调用 ' + limit + ' 次。结果会计入账号状态。', 'Plan ' + plan.name + ' covers ' + count + ' accounts, up to ' + limit + ' calls. Results count toward account status.'),
+    confirmLabel: t('执行', 'Run') })) return;
   await runAction('plan-start:' + id, async () => {
     await api('start_plan', { id });
     await loadState({ silent: true });
@@ -4363,6 +4477,7 @@ function onConfigInput(el) {
   else if (el.type === 'number') value = el.value === '' ? '' : Number(el.value);
   else value = el.value;
   state.settingsDraft[key] = value;
+  if (key === 'budget') updateTestNote('settings');
   markSettingsDirty();
   if (['action', 'webhook', 'bark', 'telegram'].includes(key)) render(); // these show or hide other options
   else if (key in SENSITIVITY.balanced) document.getElementById('level-' + currentSensitivity(state.settingsDraft)).checked = true;

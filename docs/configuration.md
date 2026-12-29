@@ -9,7 +9,7 @@
 | test.mode | adaptive | audio_only、fingerprint_only、adaptive、full |
 | test.model / test.audio_model | gpt-6.3-astra | 指纹与音频模型可不同。模型名称应与 CPA 实际可用名称一致。默认值仅为可编辑的起点。 |
 | test.audio_count | 1 | 1–10 次随机蜂鸣，明确不支持时停止重复。 |
-| test.rounds | 3 | 1–12 轮，每轮恰好 3 个挑战。多轮按轮独立评分；仅首位一致时才可能形成有效确认。 |
+| test.rounds | 1 | 1–12 轮，每轮恰好 3 个挑战。多轮按轮独立评分；仅首位一致时才可能形成有效确认。 |
 | audio_models | [gpt-6.3-astra] | 期望具备音频能力的精确模型名。空列表表示没有音频基线；不在表内时不发音频请求。 |
 | aliases | {} | 请求模型名称到参考库 ID 的映射。例如私有别名映射到实际发布版本；不改写宿主请求。 |
 | period | 12 | 连续音频初筛正常后第 N 次做指纹复核；0 关闭。不是巡检间隔。可疑、降级、恢复或接管中账号会额外复核。 |
@@ -22,8 +22,8 @@
 | 字段 | 默认 | 含义 |
 |---|---|---|
 | concurrency | 2 | 全局并发账号 1–32；每账号串行；手动与计划共用锁。 |
-| timeout | 120 | 每个模型请求的超时秒数，1–900。 |
-| budget | 0 | 全部任务共享的 UTC 日模型调用上限；0 不限。请求发出前持久预扣；CPA 内部重试不单独可见。 |
+| timeout | 120 | 每个模型请求的总超时秒数，1–900。Astra 指纹使用 low 推理强度。流中断时保留末次事件、收包进度和数字摘要，未完成的响应不评分。 |
+| budget | 0 | 全部任务共享的 UTC 日模型调用上限；0 不限。开始前按账号预留基本请求数，初筛通过时释放剩余额度。每个账号每次检测最多额外补采 1 个数字不足的样本。仅实际发起的请求持久扣减。CPA 内部重试不单独可见。 |
 | skip_disabled / skip_cooling | true / true | 跳过原生不可用、冷却或停用范围内的账号。关闭不代表绕过 CPA 的可用性判断。 |
 | on_start | false | 启动后执行一次已启用计划。未建立或未启用计划时不发请求。 |
 | retention | 90 | 保留 1–3650 天检测记录，每小时清除过期任务和样本。操作审计、所有权与当前健康不随历史清理而删除。 |
@@ -37,7 +37,7 @@
 | action | record | record 只记录；alert 记录并通知；auto 允许降权和恢复。 |
 | policy_model | gpt-6.3-astra | 只有此目标模型的有效证据可投票。检查其他模型只保留结果。 |
 | priority | -100 | 异常目标；当前值已等于或低于目标时不写。与 plugins.configs 下的加载顺序 priority 无关。 |
-| threshold / min_samples | 0.8 / 3 | 参考库首位最低相对概率、最少有效回答数。少于一组或任何采样无效时不计票。 |
+| threshold / min_samples | 0.8 / 3 | 参考库首位最低相对概率、最少有效回答数。全部计划轮次须各有三个有效样本，缺失轮次只保留诊断结果。 |
 | bad_count / good_count | 2 / 2 | 连续独立任务异常确认次数和恢复次数。 |
 | gap | 5 | 两次确认的最小时间间隔（分钟）。 |
 | allow_audio / allow_version | false / false | 分别允许独立音频证据、明确日期版本漂移用于策略。默认独立音频通过也不会自动恢复。 |
@@ -48,7 +48,7 @@
 | webhook / bark / telegram | false | 逐通道启用。测试消息不影响正常去重。 |
 | cooldown | 60 | 同账号、事件、通道成功发送后的冷却分钟。失败持久重试。 |
 
-账号状态 unknown / healthy / suspect / degraded / recovering，与最后结果和最后有效结论分别保存。模型级 matched、version_drift、family_mismatch、model_mismatch、audio_unsupported、audio_mismatch、inconclusive、unknown_model、routing_mismatch、error 都是**检测结论**，不是路由指令。跨族与同族区分依据模型名归一化，含歧义的别名需由用户映射。日期请求得到未注明日期的预测不能证明版本。无效检测不会推进或清空异常/恢复确认计数。
+账号状态 unknown / healthy / suspect / degraded / recovering，与最后结果和最后有效结论分别保存。模型级 screened（仅音频通过）、matched（指纹匹配）、version_drift、family_mismatch、model_mismatch、audio_unsupported、audio_mismatch、inconclusive、unknown_model、routing_mismatch、error 都是**检测结论**，不是路由指令。跨族与同族区分依据模型名归一化，含歧义的别名需由用户映射。日期请求得到未注明日期的预测不能证明版本。无效检测不会推进或清空异常/恢复确认计数。
 
 路由状态 unmanaged / demoted / recovery_pending / restored / manual_override / conflict 独立维护。写前记录原值、原字段是否存在、文件身份摘要和目标值；写入只提交 name 与 priority。人工覆盖后不再自动改回，释放接管不会恢复原值。「恢复全部」同时开启 paused；处理完冲突后需手动解除暂停。待核对意图每五分钟和重启时复查，不自动重放。**同批至少 2 个异常且占可投票账号的一半及以上**，或库摘要发生变化，进入保护暂停；核对证据后方可从概览确认。保护与 paused 是两个独立开关。
 

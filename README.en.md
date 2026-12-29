@@ -26,7 +26,7 @@ Use same-origin CPAMC. If CPAMC has not remembered the management key, enter it 
 
 ### Safe rollout
 
-Start with one account and **Record only**. No schedules, notifications, network bank updates or automatic writes are enabled by default. Checks spend real quota. Review the target model and **Model supports audio** in Settings. **Common situations** fills in suggested combinations; nothing applies until you save. Quick fingerprinting uses three requests, standard nine, with 11 possible languages. Adaptive mode starts with audio, falls back to fingerprints for unsupported or anomalous audio and rechecks periodically. The distribution is **relative to the reference bank, not a probability of identity or degradation**. Invalid samples, ambiguous routing, cancellation and quota errors never confirm a demotion.
+Start with one account and **Record only**. No schedules, notifications, network bank updates or automatic writes are enabled by default. Checks spend real quota. Review the target model and **Model supports audio** in Settings. **Common situations** fills in suggested combinations; nothing applies until you save. Quick uses three fingerprint requests. Smart starts with audio and adds one group of three when needed. Full uses audio and three groups of three. One invalid answer per account can be replaced if the daily budget allows it. Completed groups remain visible after interruption. Partial evidence cannot change priority. Existing plans keep their configured group count. Adaptive mode starts with audio, falls back to fingerprints for unsupported or anomalous audio and rechecks periodically. The distribution is **relative to the reference bank, not a probability of identity or degradation**. Invalid samples, ambiguous routing, cancellation and quota errors never confirm a demotion.
 
 Automatic adjustment requires an explicit policy, a matching policy model and confirmation thresholds. Also set `CODEX_SENTINEL_MANAGEMENT_URL=http://127.0.0.1:8317` (the actual loopback CPA origin without an API suffix) and `CODEX_SENTINEL_MANAGEMENT_KEY`. The authenticated v8 fields API patches priority only. No full credential writes, scheduler registration, disabled writes or changes to business affinity. A missing original priority may be restored as JSON null, which has the same runtime default on the tested host. The host does not support compare-and-swap; avoid concurrent edits. Run **Restore all priorities** and review conflicts before uninstalling. Remove the configuration and shared object after stopping CPA. Retain the database until recovery is verified.
 
@@ -42,7 +42,7 @@ export PATH="$HOME/.local/bin:$PATH"
 go test ./...
 go test -race ./...
 go vet ./...
-make dist VERSION=0.1.0
+make dist VERSION=0.1.1
 (cd dist && sha256sum -c checksums.txt)
 python3 scripts/host-smoke.py /path/to/CLIProxyAPI dist/cpa-codex-sentinel.so
 ```

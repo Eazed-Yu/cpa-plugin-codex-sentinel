@@ -16,11 +16,11 @@ import (
 
 // A successful screening on another model cannot vote for recovery.
 func vote(r evidence, c Config) int {
-	if r.Error != "" || r.Model != c.PolicyModel || (!r.fingerprint && (!c.AllowAudio || r.Audio == "not_expected")) {
+	if r.Partial || r.Error != "" || r.Model != c.PolicyModel || (!r.fingerprint && (!c.AllowAudio || r.Audio == "not_expected")) {
 		return 0
 	}
 	switch r.Verdict {
-	case "matched":
+	case "matched", "screened":
 		return 1
 	case "model_mismatch", "family_mismatch", "audio_unsupported", "audio_mismatch":
 		return -1
@@ -32,9 +32,12 @@ func vote(r evidence, c Config) int {
 	return 0
 }
 func advance(h *Health, r evidence, c Config, apply bool) string {
+	if r.Error == "budget" && r.Requests == 0 {
+		return ""
+	}
 	h.LastResult = r.Verdict
-	if r.Error != "" {
-		if r.Error != "cancelled" && r.Error != "config_changed" {
+	if r.Partial || r.Error != "" {
+		if r.Error != "budget" && r.Error != "cancelled" && r.Error != "config_changed" {
 			h.Failures++
 			if h.Failures == 3 {
 				return "consecutive_failures"
@@ -46,7 +49,9 @@ func advance(h *Health, r evidence, c Config, apply bool) string {
 	if r.Verdict == "inconclusive" || r.Verdict == "unknown_model" || r.Audio == "not_expected" && !r.fingerprint {
 		return ""
 	}
-	h.LastValid = r.Verdict
+	if !r.Screened || c.AllowAudio {
+		h.LastValid = h.LastResult
+	}
 	if !apply {
 		return ""
 	}

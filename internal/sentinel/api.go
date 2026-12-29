@@ -261,7 +261,7 @@ func (a *App) history(q command) (any, error) {
 		args = append(args, q.Job)
 	}
 	if q.Op == "trend" {
-		rows, e := many[map[string]int64](a.db, `SELECT json_object('time',time/3600*3600,'total',count(*),'matched',sum(json_extract(data,'$.verdict')='matched'),'bad',sum(json_extract(data,'$.verdict') IN ('family_mismatch','model_mismatch','audio_mismatch','version_drift')))`+where+" GROUP BY time/3600 ORDER BY time/3600", args...)
+		rows, e := many[map[string]int64](a.db, `SELECT json_object('time',time/3600*3600,'total',count(*),'matched',sum(json_extract(data,'$.verdict')='matched' AND json_extract(data,'$.valid')>0),'bad',sum(json_extract(data,'$.verdict') IN ('family_mismatch','model_mismatch','audio_mismatch','version_drift')))`+where+" GROUP BY time/3600 ORDER BY time/3600", args...)
 		return object{"rows": rows}, e
 	}
 	var total int
@@ -285,7 +285,10 @@ func (a *App) detail(id string) (any, error) {
 	if e != nil {
 		return nil, e
 	}
+	if snap.RetryFingerprint[r.Account] {
+		snap.Test.Mode = "fingerprint_only"
+	}
 	var prev *Result
-	e = optional(a.db, `SELECT data FROM results WHERE account=? AND json_extract(data,'$.model')=? AND rowid < (SELECT rowid FROM results WHERE id=?) AND json_extract(data,'$.verdict') IN ('matched','model_mismatch','family_mismatch','audio_mismatch','version_drift','audio_unsupported') AND json_extract(data,'$.reason')!='outside_audio_baseline' AND (json_extract(data,'$.valid')>0)=? ORDER BY rowid DESC LIMIT 1`, &prev, r.Account, r.Model, r.ID, r.Valid > 0)
+	e = optional(a.db, `SELECT data FROM results WHERE account=? AND json_extract(data,'$.model')=? AND rowid < (SELECT rowid FROM results WHERE id=?) AND json_extract(data,'$.verdict') IN ('matched','screened','model_mismatch','family_mismatch','audio_mismatch','version_drift','audio_unsupported') AND json_extract(data,'$.reason')!='outside_audio_baseline' AND (json_extract(data,'$.valid')>0)=? ORDER BY rowid DESC LIMIT 1`, &prev, r.Account, r.Model, r.ID, r.Valid > 0)
 	return object{"result": r, "previous": prev, "config": snap.Config, "test": snap.Test, "samples": ss, "candidates": cs}, e
 }

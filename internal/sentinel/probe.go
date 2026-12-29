@@ -5,14 +5,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"math"
 	"math/rand/v2"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -69,6 +68,9 @@ func audioOutcome(want, answer string) (string, string) {
 	}
 	return "unheard", ""
 }
+
+var statusPattern = regexp.MustCompile(`(?:^|\b(?:http|status(?: code)?)[:= ]+)([45]\d\d)\b`)
+
 func classify(e error) string {
 	if e == nil {
 		return ""
@@ -85,10 +87,13 @@ func classify(e error) string {
 		code = status.StatusCode()
 	}
 	s := strings.ToLower(e.Error())
-	for _, n := range []int{429, 401, 403} {
-		if code == n || strings.Contains(s, strconv.Itoa(n)) {
-			return "http_" + strconv.Itoa(n)
+	if code == 0 {
+		if m := statusPattern.FindStringSubmatch(s); m != nil {
+			code, _ = strconv.Atoi(m[1])
 		}
+	}
+	if code == 429 || code == 401 || code == 403 {
+		return "http_" + strconv.Itoa(code)
 	}
 	if strings.Contains(s, "audio input is not supported") || strings.Contains(s, "does not support audio") {
 		return "unsupported"
@@ -98,6 +103,20 @@ func classify(e error) string {
 	}
 	if code > 0 {
 		return "http_" + strconv.Itoa(code)
+	}
+	switch {
+	case strings.Contains(s, "connection reset"):
+		return "connection_reset"
+	case strings.Contains(s, "unexpected eof"), s == "eof":
+		return "unexpected_eof"
+	case strings.Contains(s, "connection closed"), strings.Contains(s, "websocket: close"):
+		return "connection_closed"
+	case strings.Contains(s, "rate_limit_exceeded"):
+		return "http_429"
+	case strings.Contains(s, "server_error"):
+		return "server_error"
+	case strings.Contains(s, "overloaded"):
+		return "overloaded"
 	}
 	return "upstream"
 }
@@ -114,6 +133,11 @@ func request(t target, s Sample) map[string]any {
 		parts = append(parts, map[string]string{"type": "input_audio", "audio_url": "data:audio/wav;base64," + wav(s.Challenge)})
 	}
 	body := map[string]any{"model": s.Model, "stream": true, "store": false, "instructions": "Follow the user request exactly. Do not use tools.", "input": []any{map[string]any{"role": "user", "content": parts}}}
+	// CPA v8.1.40 advertises low as Astra's minimum effort. Leave audio
+	// and unknown models on their defaults, including custom aliases.
+	if s.Kind == "fingerprint" && s.Model == "gpt-6.3-astra" {
+		body["reasoning"] = map[string]string{"effort": "low"}
+	}
 	return map[string]any{"entry_protocol": "openai-response", "exit_protocol": "openai-response", "forced_provider": "codex", "auth_id": t.file.ID, "model": s.Model, "stream": true, "body": []byte(encode(body))}
 }
 
@@ -163,113 +187,14 @@ func (a *App) openStream(ctx context.Context, account string, req any) (streamHa
 		return streamHandle{}, ctx.Err()
 	}
 }
-func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start time.Time) (string, string) {
-	closeStream := sync.OnceFunc(func() { a.closeStream(h.ID) })
-	defer closeStream()
-	stop := context.AfterFunc(ctx, closeStream)
-	defer stop()
-	var data []byte
-	for {
-		var c struct {
-			Payload []byte
-			Done    bool
-			Error   string
-		}
-		err := a.call("host.model.stream_read", map[string]string{"stream_id": h.ID}, &c)
-		if ctx.Err() != nil {
-			return "", classify(ctx.Err())
-		}
-		if err != nil {
-			return "", classify(err)
-		}
-		if c.Error != "" {
-			return "", classify(errors.New(c.Error))
-		}
-		if len(c.Payload) > 0 && len(data) == 0 {
-			s.TTFB = time.Since(start).Milliseconds()
-		}
-		if len(data) > 0 && data[len(data)-1] != '\n' && bytes.HasPrefix(c.Payload, []byte("data:")) {
-			data = append(data, '\n')
-		}
-		data = append(data, c.Payload...)
-		if len(data) > 4<<20 {
-			return "", "response_too_large"
-		}
-		if c.Done {
-			break
-		}
-	}
-	return parseEvents(data, s)
-}
-func parseEvents(data []byte, s *Sample) (string, string) {
-	type item struct {
-		Type    string
-		Content []struct {
-			Text string
-			Type string
-		}
-	}
-	var text strings.Builder
-	complete := false
-	for line := range bytes.Lines(data) {
-		b, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:"))
-		if !ok {
-			continue
-		}
-		var ev struct {
-			Type     string
-			Item     item
-			Response struct {
-				Status, Model string
-				Output        []item
-				Usage         struct {
-					In  int `json:"input_tokens"`
-					Out int `json:"output_tokens"`
-				}
-			}
-		}
-		if json.Unmarshal(b, &ev) != nil {
-			continue
-		}
-		r := ev.Response
-		switch ev.Type {
-		case "response.failed", "error":
-			return "", classify(errors.New(string(b)))
-		case "response.output_item.done":
-			r.Output = []item{ev.Item}
-		case "response.completed":
-			if r.Status != "completed" {
-				return "", "incomplete"
-			}
-			complete = true
-			if modelPattern.MatchString(r.Model) {
-				s.Actual = r.Model
-			}
-			s.Tokens = r.Usage.In + r.Usage.Out
-			if len(r.Output) > 0 {
-				text.Reset()
-			}
-		default:
-			continue
-		}
-		for _, it := range r.Output {
-			if it.Type == "message" {
-				for _, c := range it.Content {
-					if c.Type == "output_text" {
-						text.WriteString(c.Text)
-					}
-				}
-			}
-		}
-	}
-	if !complete {
-		return "", "incomplete"
-	}
-	return text.String(), ""
-}
 func (a *App) probe(parent context.Context, t target, c Config, s *Sample) (string, bool) {
 	start := time.Now()
-	defer func() { s.Elapsed = time.Since(start).Milliseconds() }()
+	defer func() {
+		s.Elapsed = time.Since(start).Milliseconds()
+		if s.Error == "routing_mismatch" || s.Error == "config_changed" {
+			s.Answer, s.Numbers = "", 0
+		}
+	}()
 	ctx, cancel := context.WithTimeout(parent, time.Duration(c.Timeout)*time.Second)
 	defer cancel()
 	before, e := a.fresh(t)
@@ -287,7 +212,7 @@ func (a *App) probe(parent context.Context, t target, c Config, s *Sample) (stri
 		s.Error = "bootstrap_busy"
 		return "", false
 	}
-	if !a.reserve(c.Budget) {
+	if !a.charge(t.ID, c.Budget, s.Attempt > 1) {
 		a.mu.Unlock()
 		s.Error = "budget"
 		return "", false

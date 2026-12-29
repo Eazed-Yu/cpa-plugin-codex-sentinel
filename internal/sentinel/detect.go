@@ -70,6 +70,7 @@ func listed(want string, models []string, c Config) bool {
 	return false
 }
 func (r *evidence) fail(code string) {
+	r.Screened = false
 	r.Error = code
 	r.Reason = code
 	r.Verdict = "error"
@@ -109,6 +110,9 @@ func needFP(t Test, c Config, audio string, streak int) bool {
 func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank *fingerprint.Bank) (r evidence) {
 	start := time.Now()
 	c, opt := snap.Config, snap.Test
+	if snap.RetryFingerprint[t.ID] {
+		opt.Mode = "fingerprint_only"
+	}
 	r.Result = Result{ID: uid(), Job: j.ID, Source: j.Source, Account: t.ID, Name: t.Name, Mode: opt.Mode, Model: opt.Model, Health: t.Health.Health, Version: snap.Version, Threshold: c.Threshold, PriorityBefore: t.Priority, PriorityAfter: t.Priority, Verdict: "inconclusive"}
 	defer func() {
 		if recover() != nil {
@@ -120,6 +124,11 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 		r.Elapsed = time.Since(start).Milliseconds()
 		r.Time = now()
 	}()
+	if !a.hold(t.ID, c.Budget, opt.calls(c)) {
+		r.fail("budget")
+		return
+	}
+	defer a.release(t.ID)
 	var audioFailure string
 	if opt.Mode != "fingerprint_only" {
 		r.Model = opt.AudioModel
@@ -154,7 +163,7 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 			r.Reason = "audio_" + r.Audio
 			switch r.Audio {
 			case "correct":
-				r.Verdict = "matched"
+				r.Verdict = "screened"
 			case "unsupported":
 				r.Verdict = "audio_unsupported"
 			case "unknown":
@@ -171,11 +180,14 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 	// Always collect recovery evidence instead of waiting for the periodic check.
 	forceRecovery := opt.Mode == "adaptive" && opt.Model == c.PolicyModel && (t.Health.Health == "degraded" || t.Health.Health == "recovering" || t.Health.Health == "suspect" || owned(t.Ownership))
 	if !forceRecovery && !needFP(opt, c, r.Audio, streak) {
+		r.Screened = r.Audio == "correct"
 		return
 	}
 	r.Model = opt.Model
 	r.Actual = ""
 	r.fingerprint = true
+	r.PlannedRounds = opt.Rounds
+	r.Partial = true
 	r.Verdict = "inconclusive"
 	if bank == nil {
 		r.fail("bank_unavailable")
@@ -186,59 +198,104 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 		r.Reason = "not_in_bank"
 		return
 	}
-	var samples []fingerprint.Sample
-	for range opt.Rounds {
-		for _, p := range fingerprint.Generate() {
-			if ctx.Err() != nil {
-				return
-			}
-			s := Sample{Kind: "fingerprint", Model: opt.Model, Language: p.Language, Challenge: p.Prompt}
-			answer, called := a.probe(ctx, t, c, &s)
-			if s.Error == "" {
-				s.Outcome = "invalid"
-				if sample, valid := fingerprint.Parse(p, answer); valid {
-					samples = append(samples, sample)
-					r.Valid++
-					s.Outcome = "accepted"
+	replacement := true
+	for round := 1; round <= opt.Rounds; round++ {
+		var samples []fingerprint.Sample
+		for slot, p := range fingerprint.Generate() {
+			for attempt := 1; ; attempt++ {
+				if ctx.Err() != nil {
+					return
 				}
-				s.Answer = numberExcerpt(answer)
+				s := Sample{Kind: "fingerprint", Model: opt.Model, Language: p.Language, Challenge: p.Prompt,
+					Round: round, Slot: slot + 1, Attempt: attempt, ExpectedCount: p.ExpectedCount}
+				answer, called := a.probe(ctx, t, c, &s)
+				if s.Error == "" {
+					s.Outcome = "invalid"
+					sample, valid := fingerprint.Parse(p, answer)
+					if valid {
+						samples = append(samples, sample)
+						s.Outcome = "accepted"
+						r.Valid++
+						s.Answer = sample.Text
+					} else {
+						s.Answer = numberExcerpt(answer)
+					}
+					s.Numbers = len(strings.Fields(s.Answer))
+				}
+				// No spare budget for the optional replacement. Continue with
+				// the remaining slots and preserve their original grouping.
+				if attempt > 1 && !called && s.Error == "budget" {
+					break
+				}
+				r.add(s, called)
+				if s.Error != "" {
+					r.Rounds = append(r.Rounds, Round{Round: round, Valid: len(samples), Error: s.Error})
+					return
+				}
+				if s.Outcome == "accepted" || !replacement {
+					break
+				}
+				replacement = false
 			}
-			r.add(s, called)
-			if s.Error != "" {
+		}
+		r.recordRound(samples, bank.Rank)
+		if round < opt.Rounds && j.ID != "" {
+			// A process interruption must not erase an already scored group.
+			checkpoint := r
+			checkpoint.Time = now()
+			checkpoint.Elapsed = time.Since(start).Milliseconds()
+			checkpoint.Reason = "collecting"
+			checkpoint.Error = ""
+			if err := a.persist(checkpoint, nil); err != nil {
+				r.fail("checkpoint_failed")
 				return
 			}
 		}
 	}
-	if len(samples) == 0 || r.Valid != len(r.samples)-countAudio(r.samples) {
-		r.fail("insufficient_samples")
+	r.decide(c, audioFailure)
+	return
+}
+
+func (r *evidence) recordRound(samples []fingerprint.Sample, rank func([]fingerprint.Sample) ([]fingerprint.Candidate, error)) {
+	group := Round{Round: len(r.Rounds) + 1, Valid: len(samples)}
+	defer func() { r.Rounds = append(r.Rounds, group) }()
+	if len(samples) != fingerprint.ProbesPerRound {
+		group.Error = "insufficient_samples"
 		return
 	}
-	// Dubias calibrates exactly three samples. Never synthesize a combined probability.
-	disagree := false
-	for len(samples) > 0 {
-		n := min(3, len(samples))
-		ranks, e := bank.Rank(samples[:n])
-		samples = samples[n:]
-		if e != nil || len(ranks) == 0 {
-			r.fail("rank_failed")
-			return
-		}
-		if r.Top != "" && r.Top != ranks[0].Model {
-			disagree = true
-		}
-		if r.Top == "" || ranks[0].Probability < r.Probability {
-			r.ranks = ranks[:min(5, len(ranks))]
-			r.Top = ranks[0].Model
-			r.Probability = ranks[0].Probability
-		}
+	ranks, err := rank(samples)
+	if err != nil || len(ranks) == 0 {
+		group.Error = "rank_failed"
+		return
 	}
+	group.Top, group.Probability = ranks[0].Model, ranks[0].Probability
+	if r.Top == "" || group.Probability < r.Probability {
+		r.ranks = ranks[:min(5, len(ranks))]
+		r.Top, r.Probability = group.Top, group.Probability
+	}
+}
+
+func (r *evidence) decide(c Config, audioFailure string) {
 	if audioFailure != "" {
 		r.fail(audioFailure)
 		return
 	}
-	if disagree {
-		r.fail("disagreement")
+	if len(r.Rounds) != r.PlannedRounds || len(r.Rounds) == 0 {
+		r.fail("insufficient_samples")
 		return
+	}
+	for _, round := range r.Rounds {
+		if round.Error != "" {
+			r.fail(round.Error)
+			return
+		}
+	}
+	r.Partial = false
+	for _, round := range r.Rounds {
+		if round.Top != r.Top {
+			r.fail("disagreement")
+			return
+		}
 	}
 	if r.Valid < c.MinSamples {
 		r.fail("insufficient_samples")
@@ -251,15 +308,6 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 	r.Verdict = compareModel(r.Model, r.Top, c)
 	r.Reason = "reference_ranking"
 	return
-}
-func countAudio(samples []Sample) int {
-	n := 0
-	for _, s := range samples {
-		if s.Kind == "audio" {
-			n++
-		}
-	}
-	return n
 }
 
 // Store a bounded excerpt of numeric probe answers only, never arbitrary upstream strings.

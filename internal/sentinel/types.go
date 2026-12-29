@@ -88,6 +88,7 @@ type Ownership struct {
 }
 
 type Job struct {
+	Skipped  int    `json:"skipped"`
 	ID       string `json:"id"`
 	Source   string `json:"source"`
 	Status   string `json:"status"`
@@ -100,14 +101,29 @@ type Job struct {
 }
 
 type Snapshot struct {
-	Config  Config   `json:"config"`
-	Test    Test     `json:"test"`
-	Apply   bool     `json:"apply"`
-	IDs     []string `json:"ids"`
-	Version string   `json:"version"`
+	RetryFingerprint map[string]bool `json:"retry_fingerprint,omitempty"`
+	Config           Config          `json:"config"`
+	Test             Test            `json:"test"`
+	Apply            bool            `json:"apply"`
+	IDs              []string        `json:"ids"`
+	Version          string          `json:"version"`
+}
+
+// Round records only a calibrated three-sample group. Never combine
+// incomplete groups or interpret a reported model as a prediction.
+type Round struct {
+	Round       int     `json:"round"`
+	Valid       int     `json:"valid"`
+	Top         string  `json:"top,omitempty"`
+	Probability float64 `json:"probability,omitempty"`
+	Error       string  `json:"error,omitempty"`
 }
 
 type Result struct {
+	PlannedRounds  int     `json:"planned_rounds,omitempty"`
+	Rounds         []Round `json:"rounds,omitempty"`
+	Partial        bool    `json:"partial,omitempty"`
+	Screened       bool    `json:"screened,omitempty"`
 	ID             string  `json:"id"`
 	Job            string  `json:"job"`
 	Source         string  `json:"source"`
@@ -136,17 +152,26 @@ type Result struct {
 }
 
 type Sample struct {
-	Kind      string `json:"kind"`
-	Model     string `json:"model"`
-	Actual    string `json:"actual"`
-	Language  string `json:"language"`
-	Challenge string `json:"challenge"`
-	Answer    string `json:"answer"`
-	Outcome   string `json:"outcome"`
-	TTFB      int64  `json:"ttfb"`
-	Elapsed   int64  `json:"elapsed"`
-	Tokens    int    `json:"tokens"`
-	Error     string `json:"error"`
+	Round         int    `json:"round,omitempty"`
+	Slot          int    `json:"slot,omitempty"`
+	Attempt       int    `json:"attempt,omitempty"`
+	ExpectedCount int    `json:"expected_count,omitempty"`
+	Numbers       int    `json:"numbers,omitempty"`
+	ReceivedBytes int    `json:"received_bytes,omitempty"`
+	LastEvent     string `json:"last_event,omitempty"`
+	ProgressMS    int64  `json:"progress_ms,omitempty"`
+	StreamError   string `json:"stream_error,omitempty"`
+	Kind          string `json:"kind"`
+	Model         string `json:"model"`
+	Actual        string `json:"actual"`
+	Language      string `json:"language"`
+	Challenge     string `json:"challenge"`
+	Answer        string `json:"answer"`
+	Outcome       string `json:"outcome"`
+	TTFB          int64  `json:"ttfb"`
+	Elapsed       int64  `json:"elapsed"`
+	Tokens        int    `json:"tokens"`
+	Error         string `json:"error"`
 }
 
 type Audit struct {

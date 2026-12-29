@@ -16,6 +16,9 @@ var errBusy = errors.New("already_running")
 var errInput = errors.New("invalid_input")
 
 func (a *App) start(ids []string, test Test, source string, apply bool, plan string, dueOnly bool) (string, error) {
+	return a.startWithRetries(ids, test, source, apply, plan, dueOnly, nil)
+}
+func (a *App) startWithRetries(ids []string, test Test, source string, apply bool, plan string, dueOnly bool, retries map[string]bool) (string, error) {
 	if !test.valid() {
 		return "", errInput
 	}
@@ -77,7 +80,7 @@ func (a *App) start(ids []string, test Test, source string, apply bool, plan str
 	}
 	j := Job{ID: uid(), Source: source, Status: "running", Started: now(), Total: len(targets), PlanID: plan}
 	b := a.current()
-	snap := Snapshot{Config: c, Test: test, Apply: apply && (source == "plan" || c.AllowManual), IDs: selected, Version: bankVersion(b)}
+	snap := Snapshot{RetryFingerprint: retries, Config: c, Test: test, Apply: apply && (source == "plan" || c.AllowManual), IDs: selected, Version: bankVersion(b)}
 	e = transaction(a.db, func(tx *sql.Tx) error {
 		if _, err := tx.Exec("INSERT INTO jobs VALUES(?,?,?)", j.ID, j.Started, encode(j)); err != nil {
 			return err
@@ -166,26 +169,12 @@ func (a *App) run(ctx context.Context, j Job, snap Snapshot, b *fingerprint.Bank
 	var failed bool
 	for r := range out {
 		j.Done++
-		if r.Error != "" || r.Verdict == "unknown_model" || r.Verdict == "inconclusive" {
+		if r.Error == "budget" && r.Requests == 0 {
+			j.Skipped++
+		} else if r.Error != "" || r.Verdict == "unknown_model" || r.Verdict == "inconclusive" {
 			j.Failed++
 		}
-		if e := transaction(a.db, func(tx *sql.Tx) error {
-			if _, e := tx.Exec("INSERT INTO results VALUES(?,?,?,?,?)", r.ID, r.Job, r.Account, r.Time, encode(r.Result)); e != nil {
-				return e
-			}
-			for _, s := range r.samples {
-				if _, e := tx.Exec("INSERT INTO samples VALUES(?,?)", r.ID, encode(s)); e != nil {
-					return e
-				}
-			}
-			for _, v := range r.ranks {
-				if _, e := tx.Exec("INSERT INTO candidates VALUES(?,?)", r.ID, encode(v)); e != nil {
-					return e
-				}
-			}
-			_, e := tx.Exec("UPDATE jobs SET data=? WHERE id=?", encode(j), j.ID)
-			return e
-		}); e != nil {
+		if e := a.persist(r, &j); e != nil {
 			failed = true
 		}
 		r.samples = nil
@@ -195,8 +184,13 @@ func (a *App) run(ctx context.Context, j Job, snap Snapshot, b *fingerprint.Bank
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	j.Status = "completed"
-	if j.Failed > 0 {
-		j.Status = "failed"
+	if j.Skipped == j.Total {
+		j.Status = "skipped"
+	} else if j.Failed+j.Skipped > 0 {
+		j.Status = "partial"
+		if j.Failed+j.Skipped == j.Total {
+			j.Status = "failed"
+		}
 	}
 	if ctx.Err() != nil {
 		j.Status = "cancelled"
@@ -211,6 +205,7 @@ func (a *App) run(ctx context.Context, j Job, snap Snapshot, b *fingerprint.Bank
 		invalid = "config_changed"
 		j.Status = "failed"
 		j.Failed = j.Total
+		j.Skipped = 0
 	}
 	if !failed {
 		if err := a.finalize(targets, batch, snap, total, invalid); err != nil {
@@ -289,7 +284,48 @@ func (a *App) finalize(ts []target, batch map[string]evidence, snap Snapshot, to
 	}
 	return nil
 }
+
+// Replace a checkpoint and all its children atomically. Only the final
+// write advances job counters. Partial rows never participate in finalize.
+func (a *App) persist(r evidence, j *Job) error {
+	return transaction(a.db, func(tx *sql.Tx) error {
+		if _, e := tx.Exec("DELETE FROM results WHERE id=?", r.ID); e != nil {
+			return e
+		}
+		if _, e := tx.Exec("INSERT INTO results VALUES(?,?,?,?,?)", r.ID, r.Job, r.Account, r.Time, encode(r.Result)); e != nil {
+			return e
+		}
+		for _, s := range r.samples {
+			if _, e := tx.Exec("INSERT INTO samples VALUES(?,?)", r.ID, encode(s)); e != nil {
+				return e
+			}
+		}
+		for _, v := range r.ranks {
+			if _, e := tx.Exec("INSERT INTO candidates VALUES(?,?)", r.ID, encode(v)); e != nil {
+				return e
+			}
+		}
+		if j == nil {
+			return nil
+		}
+		_, e := tx.Exec("UPDATE jobs SET data=? WHERE id=?", encode(j), j.ID)
+		return e
+	})
+}
+
+func retryFingerprint(test Test, r Result) bool {
+	if test.Mode == "audio_only" || r.Audio == "error" {
+		return false
+	}
+	return test.Mode == "fingerprint_only" || r.PlannedRounds > 0 || r.Valid > 0 ||
+		r.Audio != "" && (r.Error != "" || r.Verdict == "unknown_model")
+}
+
 func (a *App) retry(id string) (string, error) {
+	var job Job
+	if one(a.db, "SELECT data FROM jobs WHERE id=?", &job, id) != nil || job.Status == "running" {
+		return "", errInput
+	}
 	var s Snapshot
 	if one(a.db, "SELECT data FROM snapshots WHERE job=?", &s, id) != nil {
 		return "", errInput
@@ -299,9 +335,18 @@ func (a *App) retry(id string) (string, error) {
 		return "", e
 	}
 	done := map[string]bool{}
+	retryFP := s.RetryFingerprint
+	if retryFP == nil {
+		retryFP = make(map[string]bool)
+	}
 	for _, r := range rs {
-		done[r.Account] = r.Error == "" && r.Verdict != "inconclusive" && r.Verdict != "unknown_model"
+		// Older snapshots have no planned_rounds. A successful screen
+		// must never turn a failed fingerprint retry into a pass.
+		if retryFingerprint(s.Test, r) {
+			retryFP[r.Account] = true
+		}
+		done[r.Account] = !r.Partial && r.Error == "" && r.Verdict != "inconclusive" && r.Verdict != "unknown_model"
 	}
 	ids := slices.DeleteFunc(s.IDs, func(id string) bool { return done[id] })
-	return a.start(ids, s.Test, "retry", false, "", false)
+	return a.startWithRetries(ids, s.Test, "retry", false, "", false, retryFP)
 }
