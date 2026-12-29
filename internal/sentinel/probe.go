@@ -207,7 +207,7 @@ func (a *App) probe(parent context.Context, t target, c Config, s *Sample) (stri
 		return "", false
 	}
 	a.mu.Lock()
-	if a.opening[t.ID] || len(a.opening) >= c.Concurrency {
+	if a.opening[t.ID] || len(a.opening) >= a.cfg.Concurrency {
 		a.mu.Unlock()
 		s.Error = "bootstrap_busy"
 		return "", false

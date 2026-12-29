@@ -211,7 +211,11 @@ func Open(dir string, call func(string, any, any) error) (*App, error) {
 		// A damaged historical result must not block new inspections.
 		_ = logEvent(a.db, "audit", "", "progress_unavailable", "history")
 	}
-	a.spawn(a.worker)
+	// A maintenance restart may suppress the extra startup run once,
+	// without touching the saved preference or the next scheduled time.
+	marker := filepath.Join(dir, "skip-start-once")
+	first := errors.Is(os.Remove(marker), os.ErrNotExist)
+	a.spawn(func() { a.worker(first) })
 	a.spawn(a.notifier)
 	ok = true
 	return a, nil

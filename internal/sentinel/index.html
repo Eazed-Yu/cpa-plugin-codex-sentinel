@@ -2707,7 +2707,7 @@ function liveFingerprint(p, samples) {
     const group = groups.find((g) => g.round === n);
     const batch = samples.filter((s) => s.round === n);
     const valid = batch.filter((s) => s.outcome === 'accepted').length;
-    const label = group?.top ? fingerprintLabel(group) : group?.error ? checkError(group.error) : t('有效 ', 'Valid ') + valid + '/3';
+    const label = group?.top ? t('本轮指纹首选 ', 'Round fingerprint: ') + fingerprintLabel(group) : group?.error ? checkError(group.error) : t('有效 ', 'Valid ') + valid + '/3';
     const tiles = [1, 2, 3].map((slot) => {
       const attempts = batch.filter((s) => s.slot === slot);
       return attempts.length ? attempts.map((s) => liveSlot(s, slot)).join('') : liveSlot(null, slot, p.stage === 'done' || p.stage === 'cancelled');
@@ -3682,7 +3682,17 @@ function roundsHtml(result) {
       + '<span>' + esc(r.error ? checkError(r.error) : fingerprintLabel(r)) + '</span></div>').join('') + '</section>';
 }
 
-function samplesHtml(samples) {
+function roundEvidence(group, sample) {
+  if (sample.outcome !== 'accepted') return '<div class="muted">' + esc(t('此样本未参与指纹评分。', 'This sample was not scored.')) + '</div>';
+  if (!group?.top) return '<div class="muted">' + esc(t('本轮暂无排名。单个样本不能独立判定模型。', 'No round ranking. One sample alone cannot identify a model.')) + '</div>';
+  const different = sample.actual && sample.actual !== group.top;
+  return '<div class="sample-head"><strong>' + esc(t('本轮指纹首选（3 个样本合评）', 'Round fingerprint (3 samples)')) + '</strong>'
+    + '<strong class="mono">' + esc(fingerprintLabel(group)) + '</strong>'
+    + (different ? pill(t('与上游声明不同', 'Differs from reported name'), 'amber') : '') + '</div>';
+}
+
+function samplesHtml(samples, result) {
+  const ranked = new Map(arr(result.rounds).map((r) => [r.round, r]));
   if (!samples.length) return '<p class="muted">' + esc(t('没有记录样本。', 'No samples recorded.')) + '</p>';
   let fingerprints = 0;
   let audio = 0;
@@ -3690,9 +3700,11 @@ function samplesHtml(samples) {
     const kind = String(sample.kind || '');
     const outcome = String(sample.outcome || '');
     let position = '';
+    let ranking = '';
     if (kind === 'fingerprint') {
       const round = sample.round || Math.floor(fingerprints / 3) + 1;
       const slot = sample.slot || fingerprints % 3 + 1;
+      ranking = roundEvidence(ranked.get(round), sample);
       if (!(sample.attempt > 1)) fingerprints++;
       position = t('第 ' + round + ' 轮 · 样本 ' + slot + '/3', 'Round ' + round + ' · Sample ' + slot + '/3');
       if (sample.attempt > 1) position += t(' · 补采', ' · Replacement');
@@ -3703,11 +3715,12 @@ function samplesHtml(samples) {
     const outcomeHtml = outcome === 'accepted' ? pill(t('有效', 'Valid'), 'green')
       : outcome === 'invalid' ? pill(t('无效', 'Invalid'), 'amber') : outcome ? enumPill('audio', outcome) : '';
     return '<article class="sample-card"><div class="sample-head">' + enumPill('kind', kind) + '<strong>' + esc(position) + '</strong>'
-      + (sample.model ? '<span class="sample-model">' + esc(t('请求 ', 'Requested ')) + '<span class="mono">' + esc(sample.model) + '</span></span>' : '')
-      + (sample.actual ? '<span class="sample-actual">' + esc(t('上游声明 ', 'Reported ')) + '<span class="mono">' + esc(sample.actual) + '</span></span>' : '')
       + (sample.language ? '<span class="pill grey">' + esc(sample.language) + '</span>' : '')
-      + outcomeHtml + '</div>'
+      + outcomeHtml + '</div>' + ranking
       + '<div class="sample-meta">'
+      + (sample.model ? '<span>' + esc(t('请求名：', 'Requested: ') + sample.model) + '</span>' : '')
+      + (sample.actual ? '<span>' + esc(t('上游自报（非指纹）：', 'Reported, not inferred: ') + sample.actual) + '</span>' : '')
+      + '</div><div class="sample-meta">'
       + (sample.expected_count ? '<span>' + esc(t('数字个数 ', 'Numbers ') + (sample.numbers || 0) + '/' + sample.expected_count) + '</span>' : '')
       + (sample.ttfb > 0 ? '<span>' + esc(t('首包 ', 'TTFB ') + msLabel(sample.ttfb)) + '</span>' : '')
       + (sample.received_bytes ? '<span>' + esc(t('收到 ', 'Received ') + fmtCount(sample.received_bytes) + ' B') + '</span>' : '')
@@ -3741,7 +3754,7 @@ function detailContent(data) {
   const meta = '<div class="kv-grid">'
     + kv(t('指纹首选', 'Top fingerprint'), mono(fingerprintLabel(result)))
     + kv(t('目标模型', 'Target model'), mono(result.model))
-    + kv(t('上游声明', 'Reported by upstream'), mono(result.actual))
+    + kv(t('上游自报（非指纹）', 'Reported, not inferred'), mono(result.actual))
     + kv(t('音频', 'Audio'), result.audio ? enumPill('audio', result.audio) : '')
     + kv(t('账号状态', 'Account status'), result.health ? enumPill('health', result.health) : '')
     + kv(t('优先级', 'Priority'), esc(changed ? result.priority_before + ' → ' + result.priority_after : result.priority_after))
@@ -3763,7 +3776,7 @@ function detailContent(data) {
    (previous.version!==result.version?'<p class="hint">'+t('参考库版本不同，不比较概率。','Different reference versions; probabilities are not compared.')+'</p>':'')+'</section>':'';
   return summary + meta + roundsHtml(result) + comparison
     + (candidates.length ? '<section class="detail-section"><h4>' + esc(t('指纹候选', 'Fingerprint candidates')) + tip(t('参考库内的相对概率，不能证明真实身份。多轮时显示首位概率最低的已评分轮次。', 'Relative probability within this bank only. Shows the scored round with the lowest top probability.')) + '</h4>' + candidatesHtml(candidates) + '</section>' : '')
-    + fold('detail-samples', t('回答样本（' + samples.length + '）', 'Samples (' + samples.length + ')'), samplesHtml(samples)) + fold('detail-more', t('更多信息', 'More'), more);
+    + fold('detail-samples', t('回答样本（' + samples.length + '）', 'Samples (' + samples.length + ')'), samplesHtml(samples, result)) + fold('detail-more', t('更多信息', 'More'), more);
 }
 
 function renderDetailDialog() {

@@ -1,6 +1,7 @@
 package sentinel
 
 import (
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -22,6 +23,17 @@ func (t Test) valid() bool {
 	}
 	return modelPattern.MatchString(t.Model) && modelPattern.MatchString(t.AudioModel) && between(t.AudioCount, 1, 10) && between(t.Rounds, 1, 12)
 }
+
+// Runtime tuning affects scheduling or future calls only. Any other
+// configuration change still invalidates in-flight policy writes.
+func policyChanged(before, after Config) bool {
+	before.Concurrency = after.Concurrency
+	before.Timeout = after.Timeout
+	before.OnStart = after.OnStart
+	before.Retention = after.Retention
+	return !reflect.DeepEqual(before, after)
+}
+
 func (c Config) valid() bool {
 	if c.Action != "record" && c.Action != "alert" && c.Action != "auto" {
 		return false

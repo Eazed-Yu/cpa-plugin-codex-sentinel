@@ -211,7 +211,9 @@ func (a *App) run(ctx context.Context, j Job, snap Snapshot, b *fingerprint.Bank
 	invalid := ""
 	if ctx.Err() != nil {
 		invalid = "cancelled"
-	} else if a.epoch != epoch || snap.Version != bankVersion(a.current()) {
+	} else if snap.Apply && (a.epoch != epoch || snap.Version != bankVersion(a.current())) {
+		// Read-only checks retain their original snapshot and cannot write
+		// priority. Never turn their completed results into batch errors.
 		invalid = "config_changed"
 		j.Status = "failed"
 		j.Failed = j.Total

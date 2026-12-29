@@ -7,7 +7,7 @@
 ```sh
 cd dist
 sha256sum -c checksums.txt --ignore-missing
-unzip -o cpa-codex-sentinel_0.1.2_linux_amd64.zip -d ./unpacked
+unzip -o cpa-codex-sentinel_0.1.3_linux_amd64.zip -d ./unpacked
 sudo install -d -m 0755 /opt/cliproxy/plugins
 sudo install -m 0755 unpacked/cpa-codex-sentinel.so /opt/cliproxy/plugins/
 sudo install -d -o cpa -g cpa -m 0700 /var/lib/codex-sentinel
@@ -38,7 +38,7 @@ CPA 配置设 `plugins.dir: /CLIProxyAPI/plugins`，启用插件和对应 ID。�
 
 1. 在宿主日志确认 plugin loaded、registered，面板插件列表中菜单为「Codex 智能巡检」。页面为空时检查是否为文件来源的 Codex，有无实际 email/account_id、plugin generation 请求头、同源管理鉴权、数据目录写权限。
 2. 核对「模型支持音频」和「高级设置 → 以哪个模型为准」，选择少量账号手动验证；未配置管理回环连接不影响只读检测。不要将 CPA 配置中的 bcrypt 摘要用作管理密钥。
-3. 升级前暂停或停用计划，等任务结束。停止 CPA 后备份数据目录，替换动态库，再启动。不要截断正在使用的 .so，不要在运行中单独拷贝 .db 而遗漏 WAL。新版本若有 schema 变化，回滚应一起恢复原目录快照。
+3. 升级前等任务结束。若已打开启动巡检，可在停服后于数据目录放置空文件 `skip-start-once`。下一次启动会消费此标记，仅跳过额外的启动巡检，原有到期计划照常执行。停止 CPA 后备份数据目录，替换动态库，再启动。不要截断正在使用的 .so，不要在运行中单独拷贝 .db 而遗漏 WAL。新版本若有 schema 变化，回滚应一起恢复原目录快照。
 
 ## 卸载
 

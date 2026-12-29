@@ -145,10 +145,9 @@ func (a *App) reconcileAll() {
 		}
 	}
 }
-func (a *App) worker() {
+func (a *App) worker(first bool) {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
-	first := true
 	var nextCleanup, nextCheck, nextSync int64
 	for {
 		select {

@@ -125,7 +125,6 @@ func (a *App) command(q command) (any, error) {
 			return nil, err
 		}
 		a.cfg = cfg
-		a.epoch++
 		return object{"concurrency": cfg.Concurrency}, nil
 	case "config":
 		if !q.Config.valid() {
@@ -139,8 +138,10 @@ func (a *App) command(q command) (any, error) {
 		if e := save(a.db, "settings", "config", q.Config); e != nil {
 			return nil, e
 		}
+		if policyChanged(a.cfg, q.Config) {
+			a.epoch++
+		}
 		a.cfg = q.Config
-		a.epoch++
 		return nil, logEvent(a.db, "audit", "", "configuration", q.Config.Action)
 	case "resume":
 		a.mu.Lock()
