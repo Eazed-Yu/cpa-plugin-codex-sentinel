@@ -12,7 +12,7 @@
 
 [下载最新发布包及校验和](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/latest) · [构建状态](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
 
-1. 选择对应平台的 `cpa-codex-sentinel_0.1.1_linux_amd64.zip` 或 `..._arm64.zip`。校验 `checksums.txt`，把 ZIP 根目录内的 **cpa-codex-sentinel.so** 解压到 CPA 的插件目录。不要放入认证目录，勿更名。
+1. 选择对应平台的 `cpa-codex-sentinel_0.1.2_linux_amd64.zip` 或 `..._arm64.zip`。校验 `checksums.txt`，把 ZIP 根目录内的 **cpa-codex-sentinel.so** 解压到 CPA 的插件目录。不要放入认证目录，勿更名。
 2. 合并配置，保留现有管理鉴权、插件和路由设置。示例：
 
 ```yaml
@@ -37,6 +37,8 @@ plugins:
 | `fingerprint_only` | 每轮 3 个数字挑战，快速 1 轮，自定义 1–12 轮。 |
 | `full` | 音频与指纹均测，记录各自证据。身份冲突、取消、预算耗尽可提前中止。 |
 
+多账号检测默认同时处理 4 个账号。检测页可调整并发上限，也能看到每个账号的排队情况、音频初筛结果、指纹轮次、各样本收到的数字个数和候选排名。已完成的账号可直接打开详情。流式计数仅供观察，正式评分使用完整且通过路由核验的回答。
+
 智能模式默认先做 1 次音频初筛，按需做 1 轮指纹（3 次请求）。全面模式做 1 次音频和 3 轮指纹（共 10 次请求）。每个账号每次检测最多额外补采 1 个无效样本，且须有剩余预算。旧计划保留原轮数。每轮单独保存排名，中断后已完成轮次可供诊断。重试自适应检测时，已进入指纹阶段的账号直接重做指纹。宿主内部重试另计。多轮第一候选不一致、样本无效、分数不足、模型库外、路由不符、限流、超时、配置变化均不推进健康确认。**相对概率仅描述参考库内候选的相对匹配度，不是模型真实身份或降智概率。** 算法、离线库与固定对照样本见 [指纹文档](docs/fingerprint.md)。
 
 「设置 → 发现异常后」有三种方式：「只记录」（默认）、「通知我」、「自动处理」。「常见情况」可一键填好推荐组合，保存后才生效。手动操作默认不计入确认，需同时开启全局允许和本次参与。只有指定策略模型的有效证据可影响账号。自动调整另外需要显式启用、配置本机管理 API 环境变量、满足连续确认与保护阈值。详情见 [配置和安全边界](docs/configuration.md)。
@@ -51,7 +53,7 @@ Linux、Go ≥ 1.26.6、make、cgo、Python 3（仅打包/宿主测试）、open
 make tools
 export PATH="$HOME/.local/bin:$PATH"
 go test ./... && go test -race ./... && go vet ./...
-make dist VERSION=0.1.1
+make dist VERSION=0.1.2
 (cd dist && sha256sum -c checksums.txt)
 python3 scripts/host-smoke.py /path/to/CLIProxyAPI dist/cpa-codex-sentinel.so
 ```

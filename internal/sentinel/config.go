@@ -8,7 +8,7 @@ import (
 
 func defaults() Config {
 	const model = "gpt-6.3-astra"
-	return Config{Test: Test{Mode: "adaptive", Model: model, AudioModel: model, Rounds: 1, AudioCount: 1}, PolicyModel: model, AudioModels: []string{model}, Aliases: map[string]string{}, Concurrency: 2, Timeout: 120, Period: 12, SkipDisabled: true, SkipCooling: true, Retention: 90, Action: "record", Priority: -100, Threshold: .8, MinSamples: 3, BadCount: 2, GoodCount: 2, Gap: 5, MaxPercent: 50, Cooldown: 60}
+	return Config{Test: Test{Mode: "adaptive", Model: model, AudioModel: model, Rounds: 1, AudioCount: 1}, PolicyModel: model, AudioModels: []string{model}, Aliases: map[string]string{}, Concurrency: 4, Timeout: 120, Period: 12, SkipDisabled: true, SkipCooling: true, Retention: 90, Action: "record", Priority: -100, Threshold: .8, MinSamples: 3, BadCount: 2, GoodCount: 2, Gap: 5, MaxPercent: 50, Cooldown: 60}
 }
 
 var modelPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,159}$`)

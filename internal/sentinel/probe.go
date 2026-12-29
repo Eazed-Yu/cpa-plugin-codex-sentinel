@@ -230,7 +230,7 @@ func (a *App) probe(parent context.Context, t target, c Config, s *Sample) (stri
 		a.closeStream(h.ID)
 		s.Error = "http_" + strconv.Itoa(h.Status)
 	default:
-		text, s.Error = a.readStream(ctx, h, s, start)
+		text, s.Error = a.readStream(ctx, h, s, start, t.watch)
 	}
 	if ctx.Err() != nil {
 		s.Error = classify(ctx.Err())

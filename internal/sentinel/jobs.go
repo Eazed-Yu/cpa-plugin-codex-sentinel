@@ -106,6 +106,7 @@ func (a *App) startWithRetries(ids []string, test Test, source string, apply boo
 	}
 	ctx, stop := context.WithCancel(a.ctx)
 	a.active[j.ID] = stop
+	a.progress.begin(j.ID, targets, snap)
 	epoch := a.epoch
 	a.spawn(func() {
 		defer stop()
@@ -140,9 +141,11 @@ func (a *App) slot(ctx context.Context) bool {
 	return false
 }
 func (a *App) run(ctx context.Context, j Job, snap Snapshot, b *fingerprint.Bank, targets []target, epoch uint64, total int) {
+	watchers := make(map[string]*tracker, len(targets))
 	work := make(chan target, len(targets))
 	out := make(chan evidence, len(targets))
 	for _, t := range targets {
+		watchers[t.ID] = t.watch
 		work <- t
 	}
 	close(work)
@@ -176,7 +179,14 @@ func (a *App) run(ctx context.Context, j Job, snap Snapshot, b *fingerprint.Bank
 		}
 		if e := a.persist(r, &j); e != nil {
 			failed = true
+			r.fail("commit_failed")
+			r.ID = ""
 		}
+		stage := "done"
+		if r.Error == "cancelled" {
+			stage = "cancelled"
+		}
+		watchers[r.Account].publish(r, stage, nil)
 		r.samples = nil
 		r.ranks = nil
 		batch[r.Account] = r
@@ -213,6 +223,7 @@ func (a *App) run(ctx context.Context, j Job, snap Snapshot, b *fingerprint.Bank
 			_ = logEvent(a.db, "audit", "", "commit_failed", j.ID)
 		}
 	}
+	a.progress.finish(j.ID, batch)
 	j.Finished = now()
 	if j.PlanID != "" {
 		a.reschedule(j, targets)

@@ -88,16 +88,17 @@ type Ownership struct {
 }
 
 type Job struct {
-	Skipped  int    `json:"skipped"`
-	ID       string `json:"id"`
-	Source   string `json:"source"`
-	Status   string `json:"status"`
-	Total    int    `json:"total"`
-	Done     int    `json:"done"`
-	Started  int64  `json:"started"`
-	Finished int64  `json:"finished"`
-	PlanID   string `json:"plan_id"`
-	Failed   int    `json:"failed"`
+	Progress []accountProgress `json:"progress,omitempty"`
+	Skipped  int               `json:"skipped"`
+	ID       string            `json:"id"`
+	Source   string            `json:"source"`
+	Status   string            `json:"status"`
+	Total    int               `json:"total"`
+	Done     int               `json:"done"`
+	Started  int64             `json:"started"`
+	Finished int64             `json:"finished"`
+	PlanID   string            `json:"plan_id"`
+	Failed   int               `json:"failed"`
 }
 
 type Snapshot struct {

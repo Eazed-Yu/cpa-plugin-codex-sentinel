@@ -174,13 +174,14 @@ func (p *responseStream) failure(s *Sample, code string) (string, string) {
 	return "", code
 }
 
-func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start time.Time) (string, string) {
+func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start time.Time, watch *tracker) (string, string) {
 	closeStream := sync.OnceFunc(func() { a.closeStream(h.ID) })
 	defer closeStream()
 	stop := context.AfterFunc(ctx, closeStream)
 	defer stop()
 	var p responseStream
 	var drain *time.Timer
+	var nextUpdate int64
 	for {
 		var c struct {
 			Payload []byte
@@ -205,6 +206,10 @@ func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start t
 		}
 		if code := p.feed(c.Payload, c.Done, s); code != "" {
 			return p.failure(s, code)
+		}
+		if watch != nil && len(c.Payload) > 0 && (s.ProgressMS >= nextUpdate || p.complete) {
+			watch.receive(*s, p.text())
+			nextUpdate = s.ProgressMS + 200
 		}
 		if c.Done {
 			return p.text(), ""

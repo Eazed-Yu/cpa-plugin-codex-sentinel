@@ -60,7 +60,14 @@ func (a *App) command(q command) (any, error) {
 		return object{"text": notices()}, nil
 	case "jobs":
 		jobs, e := a.jobs()
-		return object{"jobs": jobs}, e
+		if e != nil {
+			return nil, e
+		}
+		used, e := a.requestsToday()
+		a.mu.Lock()
+		limit := a.cfg.Concurrency
+		a.mu.Unlock()
+		return object{"jobs": jobs, "requests_today": used, "concurrency": limit}, e
 	case "run":
 		id, e := a.start(q.IDs, q.Test, "manual", q.Apply, "", false)
 		return object{"id": id}, e
@@ -98,6 +105,28 @@ func (a *App) command(q command) (any, error) {
 		}
 		id, e := a.start(nil, p.Test, "plan", true, p.ID, false)
 		return object{"id": id}, e
+	case "concurrency":
+		if !between(q.Limit, 1, 32) {
+			return nil, errInput
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if len(a.active) > 0 {
+			return nil, errBusy
+		}
+		cfg := a.cfg
+		cfg.Concurrency = q.Limit
+		if err := transaction(a.db, func(tx *sql.Tx) error {
+			if err := save(tx, "settings", "config", cfg); err != nil {
+				return err
+			}
+			return logEvent(tx, "audit", "", "configuration", "concurrency")
+		}); err != nil {
+			return nil, err
+		}
+		a.cfg = cfg
+		a.epoch++
+		return object{"concurrency": cfg.Concurrency}, nil
 	case "config":
 		if !q.Config.valid() {
 			return nil, errInput
@@ -198,7 +227,19 @@ func (a *App) restore(id string) error {
 	return nil
 }
 func (a *App) jobs() ([]Job, error) {
-	return many[Job](a.db, "SELECT data FROM jobs ORDER BY rowid DESC LIMIT 30")
+	// Avoid a JSON scan over the entire history on every progress poll.
+	jobs, e := many[Job](a.db, `SELECT data FROM jobs
+        WHERE rowid IN (SELECT rowid FROM jobs ORDER BY rowid DESC LIMIT 30)
+        OR id IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC`, encode(a.progress.ids()))
+	for i := range jobs {
+		jobs[i].Progress = a.progress.get(jobs[i].ID)
+	}
+	return jobs, e
+}
+func (a *App) requestsToday() (int, error) {
+	var used int
+	e := a.db.QueryRow("SELECT coalesce((SELECT used FROM budget WHERE day=?),0)", now()/86400).Scan(&used)
+	return used, e
 }
 func (a *App) state() (any, error) {
 	list, e := a.roster()
@@ -226,8 +267,8 @@ func (a *App) state() (any, error) {
 	if bank != nil {
 		models = bank.Models()
 	}
-	var used int
-	if e := a.db.QueryRow("SELECT coalesce((SELECT used FROM budget WHERE day=?),0)", now()/86400).Scan(&used); e != nil {
+	used, e := a.requestsToday()
+	if e != nil {
 		return nil, e
 	}
 	state := object{"requests_today": used, "accounts": accounts, "config": cfg, "guard": guard, "jobs": jobs, "plans": plans, "version": bankVersion(bank), "models": models, "updating": updating, "can_patch": patchURL() != ""}

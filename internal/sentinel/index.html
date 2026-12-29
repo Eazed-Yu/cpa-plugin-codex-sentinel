@@ -918,6 +918,33 @@ dialog::backdrop { background: rgba(8, 10, 14, 0.5); }
 .job-count .bad { color: var(--danger-ink); }
 .job-time { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
 .job-list .link-btn { align-self: flex-start; margin-top: 8px; font-size: 12.5px; }
+.parallel-tools, .parallel-tools label, .live-summary, .live-title, .live-group, .live-account-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.parallel-tools label, .live-summary { color: var(--muted); font-size: 12px; }
+.parallel-tools .select { height: 32px; min-width: 66px; }
+.live-summary, .live-grid { font-variant-numeric: tabular-nums; }
+.live-summary strong { color: var(--accent-ink); }
+.live-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 385px), 1fr)); align-items: start; gap: 9px; margin-bottom: 12px; }
+.live-account { min-width: 0; font-size: 12px; line-height: 1.55; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
+.live-account.active { border-color: var(--accent-line); background: var(--accent-soft); }
+.live-account-head { margin-bottom: 4px; }
+.live-account-head > strong { flex: 1 1 125px; font-size: 13px; }
+.live-account-head .btn { padding: 3px 8px; min-height: 26px; }
+.live-account .mono { font-size: 11.5px; white-space: normal; }
+.live-group { margin-top: 9px; justify-content: space-between; }
+.live-title { font-size: 11.5px; color: var(--muted); justify-content: space-between; }
+.live-slots { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,95px),1fr)); gap: 5px; margin-top: 5px; }
+.live-slot { min-width: 0; padding: 7px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 7px; font-size: 11.5px; }
+.live-slot.blue { background: var(--surface); border-color: var(--accent-line); }
+.live-slot .progress { height: 4px; margin: 5px 0; min-width: 0; }
+.live-slot.green .progress > span { background: var(--success); }
+.live-slot.red .progress > span, .live-slot.amber .progress > span { background: var(--warning-ink); }
+.live-slot.red, .live-account .failure { color: var(--danger-ink); }
+.live-slot.amber { color: var(--warning-ink); }
+.live-slot.green { color: var(--success-ink); }
+.live-slot.blue { color: var(--accent-ink); }
+.live-slot.grey { color: var(--muted); }
+.live-slot .muted { display: block; font-size: 11px; }
+.live-account .failure { margin: 5px 0 0; }
 .plans-grid { margin-bottom: 14px; }
 .plan-card { padding: 15px 16px; }
 .plan-head { flex-wrap: nowrap; padding: 0; }
@@ -1160,7 +1187,7 @@ function detectLang() {
 
 const CONFIG_DEFAULTS = {
   test: { mode: 'adaptive', audio_model: '', model: '', audio_count: 1, rounds: 1 },
-  concurrency: 2, budget: 0, timeout: 120, period: 12, skip_disabled: true, skip_cooling: true,
+  concurrency: 4, budget: 0, timeout: 120, period: 12, skip_disabled: true, skip_cooling: true,
   on_start: false, retention: 90, action: 'record', paused: false, priority: -100, threshold: 0.8,
   min_samples: 3, bad_count: 2, good_count: 2, gap: 5, allow_audio: false, allow_version: false,
   allow_manual: false, max_percent: 50, exclude: [], audio_models: [], aliases: {}, policy_model: '',
@@ -1229,6 +1256,8 @@ const state = {
   detail: null,
   folds: {},
   jobsAll: false,
+  jobExpanded: new Map(),
+  jobsStale: false,
   audioOn: false,
 };
 
@@ -1677,6 +1706,7 @@ function normalizeJob(raw) {
     plan_id: String(src.plan_id || ''),
     failed: int(src.failed, 0),
     skipped: int(src.skipped, 0),
+    progress: arr(src.progress),
   };
 }
 
@@ -1695,7 +1725,12 @@ function applyState(data) {
   state.config = normalizeConfig(data.config);
   state.savedConfig = clone(state.config);
   state.plans = arr(data.plans).map(normalizePlan);
+  const previous = new Set(state.jobs.filter((j) => j.status === 'running').map((j) => j.id));
   state.jobs = arr(data.jobs).map(normalizeJob);
+  for (const job of state.jobs) {
+    if (previous.has(job.id) && !state.jobExpanded.has(job.id)) state.jobExpanded.set(job.id, true);
+  }
+  state.jobsStale = false;
   state.version = String(data.version || '');
   state.models = arr(data.models).map(String).filter(Boolean);
   state.updates = arr(data.updates).map(normalizeAudit);
@@ -1727,9 +1762,11 @@ function applyState(data) {
 }
 
 let stateSeq = 0;
+let loadingState = false;
 
 async function loadState(options = {}) {
   const seq = ++stateSeq;
+  loadingState = true;
   if (!options.silent) {
     state.loading = true;
     if (!options.noRender) render();
@@ -1739,6 +1776,7 @@ async function loadState(options = {}) {
     if (seq !== stateSeq) return false;
     applyState(data);
     state.connected = true;
+    startJobsPolling();
     state.needsAuth = false;
     state.authError = '';
     state.loadError = '';
@@ -1754,6 +1792,7 @@ async function loadState(options = {}) {
     return false;
   } finally {
     if (seq === stateSeq) {
+      loadingState = false;
       state.loading = false;
       state.connecting = false;
       if (!options.silent && !options.noRender) render();
@@ -1762,6 +1801,8 @@ async function loadState(options = {}) {
 }
 
 function handleAuthLost(message) {
+  stateSeq++;
+  loadingState = false;
   stopJobsPolling();
   state.connected = false;
   state.needsAuth = true;
@@ -1775,6 +1816,8 @@ function handleAuthLost(message) {
   state.accounts = [];
   state.plans = [];
   state.jobs = [];
+  state.jobExpanded.clear();
+  state.jobsStale = false;
   state.updates = [];
   state.audit = [];
   state.notifications = [];
@@ -2613,7 +2656,7 @@ function updateRunButton() {
   const button = document.getElementById('runManualBtn');
   if (!button) return;
   const count = state.manualSelection.size;
-  button.disabled = !count || !!state.busy.run;
+  button.disabled = !count || !!state.busy.run || !!state.busy.parallel;
   const label = button.querySelector('.run-label');
   if (label) label.textContent = t('开始检测', 'Start') + (count ? ' (' + count + ')' : '');
 }
@@ -2637,6 +2680,89 @@ function sortedJobs() {
   });
 }
 
+function liveSlot(sample, slot, ended) {
+  const s = sample || {};
+  const active = s.outcome === 'running';
+  const pct = s.expected_count > 0 ? clampInt(100 * num(s.numbers) / s.expected_count, 0, 100, 0) : 0;
+  const [tone, label] = !sample ? ['grey', ended ? t('未执行', 'Not run') : t('待采集', 'Pending')]
+    : s.error || s.outcome === 'error' ? ['red', t('失败', 'Failed')]
+    : s.outcome === 'accepted' ? ['green', t('有效', 'Valid')]
+    : s.outcome === 'invalid' ? ['amber', t('无效', 'Invalid')]
+    : ['blue', s.ttfb > 0 || s.received_bytes > 0 ? t('接收中', 'Receiving') : t('等首包', 'Waiting')];
+  const meta = [s.attempt > 1 ? t('补采', 'Replacement') : '', s.language?.toUpperCase(), s.ttfb ? t('首包 ', 'TTFB ') + msLabel(s.ttfb) : ''];
+  if (active && s.received_bytes) meta.push(fmtCount(s.received_bytes) + ' B');
+  if (active && s.progress_ms && s.elapsed - s.progress_ms >= 5000) meta.push(t('已等待 ', 'No data for ') + msLabel(s.elapsed - s.progress_ms));
+  return '<div class="live-slot ' + tone + '"><div class="live-title"><span>' + esc(t('样本 ', 'Sample ') + slot) + '</span><span>' + esc(s.elapsed ? msLabel(s.elapsed) : '') + '</span></div>'
+    + '<div class="progress" aria-hidden="true"><span style="width:' + pct + '%"></span></div>'
+    + '<strong>' + esc(label) + '</strong>' + (s.expected_count ? ' · ' + esc(num(s.numbers) + '/' + s.expected_count) : '')
+    + '<span class="muted">' + esc(meta.filter(Boolean).join(' · ')) + '</span>'
+    + (s.error || s.stream_error ? esc(checkError(s.error || s.stream_error)) : '') + '</div>';
+}
+
+function liveFingerprint(p, samples) {
+  const groups = arr(p.rounds);
+  const count = Math.max(groups.length, ...samples.map((s) => num(s.round)), 1);
+  return Array.from({ length: count }, (_, i) => {
+    const n = i + 1;
+    const group = groups.find((g) => g.round === n);
+    const batch = samples.filter((s) => s.round === n);
+    const valid = batch.filter((s) => s.outcome === 'accepted').length;
+    const label = group?.top ? fingerprintLabel(group) : group?.error ? checkError(group.error) : t('有效 ', 'Valid ') + valid + '/3';
+    const tiles = [1, 2, 3].map((slot) => {
+      const attempts = batch.filter((s) => s.slot === slot);
+      return attempts.length ? attempts.map((s) => liveSlot(s, slot)).join('') : liveSlot(null, slot, p.stage === 'done' || p.stage === 'cancelled');
+    });
+    return '<div class="live-group"><strong>' + esc(t('指纹 ', 'Fingerprint ') + n + '/' + Math.max(count, num(p.planned_rounds))) + '</strong>'
+      + '<span class="mono">' + esc(label) + '</span></div><div class="live-slots">' + tiles.join('') + '</div>';
+  }).join('');
+}
+
+function activeAccount(p) {
+  return ['audio', 'fingerprint', 'scoring'].includes(p.stage);
+}
+
+function liveAccount(p) {
+  const samples = arr(p.samples);
+  const audio = samples.filter((s) => s.kind === 'audio');
+  const prints = samples.filter((s) => s.kind === 'fingerprint');
+  const showPrints = prints.length || arr(p.rounds).length || ['fingerprint', 'scoring'].includes(p.stage);
+  const status = {
+    queued: t('排队中', 'Queued'), waiting_budget: t('等待预算释放', 'Waiting for budget'),
+    audio: t('音频初筛中', 'Screening audio'), fingerprint: t('采集指纹中', 'Collecting fingerprints'),
+    scoring: t('评分中', 'Scoring'), cancelled: t('已取消', 'Cancelled'),
+  };
+  const badge = p.stage === 'done' ? resultBadge(p) : pill(status[p.stage] || p.stage, activeAccount(p) ? 'blue' : 'grey');
+  const detail = p.result_id && (p.stage === 'done' || p.stage === 'cancelled') ? '<button type="button" class="btn sm" data-action="detail" data-id="' + esc(p.result_id) + '">' + esc(t('详情', 'Details')) + '</button>' : '';
+  const steps = [];
+  if (p.stage === 'audio') {
+    const last = audio[audio.length - 1];
+    steps.push(t('初筛 ', 'Screen ') + (audio.length || 1) + ' · ' + (last?.ttfb ? t('首包 ', 'TTFB ') + msLabel(last.ttfb) : t('等待首包', 'Waiting for first byte')));
+  } else if (p.audio) {
+    steps.push(t('音频', 'Audio') + ' · ' + labelOf('audio', p.audio));
+  } else if (p.mode === 'fingerprint_only') {
+    steps.push(t('仅指纹', 'Fingerprint only'));
+  }
+  if (showPrints) steps.push(t('有效指纹样本 ', 'Valid fingerprints ') + num(p.valid) + '/' + (3 * Math.max(1, num(p.planned_rounds))));
+  else if (isScreened(p)) steps.push(t('初筛结束，未查指纹', 'Finished without fingerprinting'));
+  if (p.stage === 'done' && p.top) steps.push(fingerprintLabel(p));
+  return '<article class="live-account' + (activeAccount(p) ? ' active' : '') + '"><div class="live-account-head"><strong>' + esc(p.name || acctLabel(p.account) || '—') + '</strong>' + badge
+    + (p.elapsed > 0 ? '<span class="muted">' + esc(msLabel(p.elapsed)) + '</span>' : '') + detail + '</div>'
+    + (steps.length ? '<div class="muted">' + esc(steps.join(' → ')) + '</div>' : '')
+    + (showPrints ? liveFingerprint(p, prints) : '')
+    + (p.error ? '<p class="failure">' + esc(checkError(p.error)) + '</p>' : '') + '</article>';
+}
+
+function liveSummary() {
+  const rows = state.jobs.filter((j) => j.status === 'running').flatMap((j) => j.progress);
+  const running = rows.filter(activeAccount).length;
+  const waiting = rows.filter((p) => p.stage === 'queued' || p.stage === 'waiting_budget').length;
+  const limit = state.config.concurrency;
+  return (state.jobsStale ? pill(t('刷新失败，正在重试', 'Refresh failed, retrying'), 'amber') : '')
+    + '<strong>' + esc(t('检测中 ' + running + ' / ' + limit, 'Active ' + running + ' / ' + limit)) + '</strong>'
+    + (waiting ? '<span>' + esc(t('等待 ' + waiting, 'Waiting ' + waiting)) + '</span>' : '')
+    + '<span>' + esc(t('今日调用 ', 'Calls today ') + state.requestsToday + ' / ' + (state.config.budget || t('不限', 'Unlimited'))) + '</span>';
+}
+
 function jobRow(job) {
   const total = Math.max(0, num(job.total));
   const done = Math.min(total, Math.max(0, num(job.done)));
@@ -2644,37 +2770,52 @@ function jobRow(job) {
   const canRetry = !running && (job.failed + job.skipped > 0 || ['partial', 'failed', 'interrupted'].includes(job.status));
   const attrs = 'data-id="' + esc(job.id) + '"' + (state.busy['job:' + job.id] ? ' disabled' : '');
   const plan = state.plans.find((p) => p.id === job.plan_id);
-  return '<article class="job">' + enumPill('jobStatus', job.status)
+  const expanded = job.progress.length > 0 && (state.jobExpanded.get(job.id) ?? running);
+  return '<article class="job" data-job="' + esc(job.id) + '">' + enumPill('jobStatus', job.status)
     + '<span class="job-name" title="' + esc(job.id) + '">' + esc(plan ? plan.name : labelOf('source', job.source)) + '</span>'
     + (running ? '<div class="progress" role="progressbar" aria-label="' + esc(t('进度', 'Progress')) + '" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + done + '"><span style="width:' + (total ? Math.round(done / total * 100) : 0) + '%"></span></div>' : '')
     + '<span class="job-count">' + esc(running ? done + ' / ' + total : t(total + ' 个账号', total + ' accounts')) + (job.failed ? '<span class="bad"> · ' + esc(t(job.failed + ' 个未完成', job.failed + ' unfinished')) + '</span>' : '') + (job.skipped ? esc(t(' · 预算跳过 ' + job.skipped, ' · skipped for budget ' + job.skipped)) : '') + '</span>'
     + '<span class="job-time">' + esc(fmtShortTime(job.started)) + '</span><div class="job-actions">'
+    + (job.progress.length ? '<button type="button" class="btn sm" data-action="toggle-progress" aria-expanded="' + expanded + '" ' + attrs + '>' + esc(expanded ? t('收起进度', 'Collapse') : t('账号进度', 'Progress')) + '</button>' : '')
     + (running ? '<button type="button" class="btn sm" data-action="cancel-job" ' + attrs + '>' + esc(t('取消', 'Cancel')) + '</button>' : '')
-    + (canRetry ? '<button type="button" class="btn sm" data-action="retry-job" data-tip="' + esc(t('指纹出错的账号会重新查指纹。重试不计入调权。', 'Failed fingerprints restart at the fingerprint stage. Retries do not affect priority.')) + '" ' + attrs + '>' + esc(t('重试未完成项', 'Retry unfinished')) + '</button>' : '') + '</div></article>';
+    + (canRetry ? '<button type="button" class="btn sm" data-action="retry-job" data-tip="' + esc(t('指纹出错的账号会重新查指纹。重试不计入调权。', 'Failed fingerprints restart at the fingerprint stage. Retries do not affect priority.')) + '" ' + attrs + '>' + esc(t('重试未完成项', 'Retry unfinished')) + '</button>' : '') + '</div></article>'
+    + (expanded ? '<div class="live-grid" data-grid="' + esc(job.id) + '">' + job.progress.map(liveAccount).join('') + '</div>' : '');
 }
 
 function jobsInner() {
   const jobs = sortedJobs();
-  return (state.jobsAll ? jobs : jobs.slice(0, 4)).map(jobRow).join('')
-    + (jobs.length > 4 ? '<button type="button" class="link-btn" data-action="toggle-jobs">' + esc(state.jobsAll ? t('收起', 'Show less') : t('查看全部 ' + jobs.length + ' 个', 'Show all ' + jobs.length)) + '</button>' : '');
+  const visible = state.jobsAll && state.tab === 'manual' ? jobs : jobs.filter((j) => j.status === 'running' || j.progress.length);
+  if (!visible.length && jobs.length) visible.push(jobs[0]);
+  return visible.map(jobRow).join('')
+    + (state.tab === 'manual' && (state.jobsAll || jobs.length > visible.length) ? '<button type="button" class="link-btn" data-action="toggle-jobs">' + esc(state.jobsAll ? t('收起', 'Show less') : t('查看全部 ' + jobs.length + ' 个', 'Show all ' + jobs.length)) + '</button>' : '');
 }
 
 function jobsPanel() {
-  return '<section class="panel" id="jobsPanel">' + panelHead(t('任务', 'Jobs'), t('关闭页面后任务仍会继续。', 'Jobs keep running after you close this page.')) + '<div class="job-list" id="jobsList">' + jobsInner() + '</div></section>';
+  const summary = '<div id="liveSummary" class="live-summary" aria-live="polite">' + liveSummary() + '</div>';
+  return '<section class="panel" id="jobsPanel"' + (!state.jobs.length ? ' hidden' : '') + '>' + panelHead(t('任务进度', 'Job progress'), t('关闭页面后任务仍会继续。', 'Jobs keep running after you close this page.'), summary) + '<div class="job-list" id="jobsList">' + jobsInner() + '</div></section>';
 }
 
 /* ---------- manual tab ---------- */
 
 
 
+function parallelLocked() {
+  return hasRunningJob() || state.busy.parallel || (state.settingsDirty && state.settingsDraft?.concurrency !== state.savedConfig.concurrency);
+}
+
+function parallelControl() {
+  const options = Array.from({ length: 32 }, (_, index) => '<option' + (index + 1 === state.config.concurrency ? ' selected' : '') + '>' + (index + 1) + '</option>');
+  return '<div class="parallel-tools"><label>' + esc(t('并发账号', 'Parallel accounts')) + '<span class="select-wrap"><select class="select" id="parallelAccounts"' + (parallelLocked() ? ' disabled' : '') + '>' + options.join('') + '</select></span></label>'
+    + tip(t('手动和计划共用此上限，选择后立即保存。任务运行或设置里有未保存的并发修改时不可更改。同一账号的请求按顺序执行。', 'Shared by manual and scheduled jobs. Saves immediately when idle and no parallelism change is pending in Settings. Samples within each account run in order.')) + '</div>';
+}
+
 function manualView() {
   const count = state.manualSelection.size;
-  const running = hasRunningJob();
   const subs = uniqueValues(state.accounts.map((a) => a.subscription));
   const select = (attrs, label, options, value) => '<span class="select-wrap"><select class="select" ' + attrs + ' aria-label="' + esc(label) + '">' + options.map(([v, text]) => '<option value="' + esc(v) + '"' + (value === v ? ' selected' : '') + '>' + esc(text) + '</option>').join('') + '</select></span>';
   const filters = [['all', t('全部状态', 'Any status')], ['selected', t('已选', 'Selected')], ['flagged', t('需要关注', 'Needs attention')], ['unknown', t('尚未确认', 'Unconfirmed')], ['healthy', t('正常', 'Healthy')], ['disabled', t('已停用', 'Disabled')], ['cooling', t('冷却中', 'Cooling')]];
-  return pageHead(t('检测', 'Check'), '<button type="button" id="runManualBtn" class="btn primary" data-action="run-manual"' + (!count || state.busy.run ? ' disabled' : '') + '>' + ic('play', 14) + '<span class="run-label">' + esc(t('开始检测', 'Start') + (count ? ' (' + count + ')' : '')) + '</span></button>')
-    + guardBanner() + (running ? jobsPanel() : '')
+  return pageHead(t('检测', 'Check'), parallelControl() + '<button type="button" id="runManualBtn" class="btn primary" data-action="run-manual"' + (!count || state.busy.run || state.busy.parallel ? ' disabled' : '') + '>' + ic('play', 14) + '<span class="run-label">' + esc(t('开始检测', 'Start') + (count ? ' (' + count + ')' : '')) + '</span></button>')
+    + guardBanner() + jobsPanel()
     + '<section class="panel">' + panelHead(t('怎么查', 'Method'), '', state.manualTestTouched ? '<button type="button" class="btn ghost sm" data-action="reset-manual-test">' + esc(t('恢复默认', 'Use defaults')) + '</button>' : '')
     + '<div class="panel-body">' + testFields('manual', state.manualTest)
     + (state.config.allow_manual ? '<label class="check-line"><input type="checkbox" id="manualApply" data-manual-apply' + (state.manualApply ? ' checked' : '') + '><span>' + esc(t('把结果计入账号状态', 'Count results toward account status')) + '</span></label>' : '') + '</div></section>'
@@ -2684,8 +2825,7 @@ function manualView() {
       + select('id="manualFilter" data-manual-filter', t('筛选账号', 'Filter accounts'), filters, state.manualFilter)
       + '<button type="button" class="btn sm" data-action="select-visible">' + esc(t('全选', 'Select all')) + '</button>'
       + '<button type="button" class="btn ghost sm" data-action="clear-selection">' + esc(t('清空', 'Clear')) + '</button></div>')
-    + '<div class="acct-table selectable" id="acctList">' + accountTableHeader('manual') + accountRows('manual') + '</div></section>'
-    + (!running && state.jobs.length ? jobsPanel() : '');
+    + '<div class="acct-table selectable" id="acctList">' + accountTableHeader('manual') + accountRows('manual') + '</div></section>';
 }
 /* ---------- schedule tab ---------- */
 
@@ -2715,7 +2855,7 @@ function planCard(plan) {
     + '<label class="switch"><input type="checkbox" id="plan-switch-' + id + '" data-plan-switch="' + id + '"' + (plan.enabled ? ' checked' : '') + busy('plan-toggle') + ' aria-label="' + esc(t('启用 ', 'Enable ') + plan.name) + '"></label></div>'
     + '<p class="plan-when">' + esc(planTimingText(plan)) + '</p>'
     + '<p class="plan-what">' + esc(planScopeText(plan)) + ' · ' + esc(testPreset(plan.test) === 'quick' ? t('快速', 'Quick') : labelOf('mode', plan.test.mode)) + ' · <span class="mono">' + esc(plan.test.model || '—') + '</span></p>'
-    + '<p class="hint">' + esc(testNote('plan', plan.test)) + '</p>'
+    + '<p class="hint" data-plan-note="' + id + '">' + esc(testNote('plan', plan.test)) + '</p>'
     + '<div class="plan-foot"><span class="muted">' + esc(status) + '</span><div class="plan-actions">'
     + '<button type="button" class="btn sm" data-action="start-plan" data-id="' + id + '"' + busy('plan-start') + '>' + esc(t('立即运行', 'Run now')) + '</button>'
     + '<button type="button" class="btn sm" data-action="edit-plan" data-id="' + id + '">' + esc(t('编辑', 'Edit')) + '</button>'
@@ -2736,7 +2876,7 @@ function scheduleView() {
     return '<li><div><strong>' + esc(text[0]) + '</strong><span>' + esc(text[1]) + '</span><span>' + esc(text[2]) + '</span></div><button type="button" class="btn sm" data-action="new-plan" data-template="' + key + '">' + esc(t('使用', 'Use')) + '</button></li>';
   }).join('');
   return pageHead(t('计划', 'Plans'), '<button type="button" class="btn' + (any ? ' primary' : '') + '" data-action="new-plan">' + ic('plus', 15) + esc(t('新建计划', 'New plan')) + '</button>') + guardBanner()
-    + (any ? '<div class="plans-grid">' + state.plans.map(planCard).join('') + '</div>' : '')
+    + jobsPanel() + (any ? '<div class="plans-grid">' + state.plans.map(planCard).join('') + '</div>' : '')
     + '<section class="panel">' + panelHead(any ? t('推荐方案', 'Suggested plans') : t('选一个方案开始', 'Pick a plan to start'), t('先打开编辑窗口，确认后再保存。计划在后台运行，不用开着页面。', 'Opens the editor first. Plans run in the background, no page needed.')) + '<div class="panel-body"><ul class="scenarios three">' + templates + '</ul></div></section>';
 }
 
@@ -3201,7 +3341,7 @@ function buildConfigPayload() {
   const aliasCheck = aliasesIssue(state.aliasesText);
   const payload = clone(CONFIG_DEFAULTS);
   payload.test = buildTest(d.test);
-  payload.concurrency = int(d.concurrency, 2);
+  payload.concurrency = int(d.concurrency, CONFIG_DEFAULTS.concurrency);
   payload.budget = int(d.budget, 0);
   payload.timeout = int(d.timeout, 120);
   payload.period = int(d.period, 12);
@@ -3810,7 +3950,7 @@ function overviewMetrics() {
     + card('', t('正常', 'Healthy'), count((a) => a.health === 'healthy') + '<small> / ' + state.accounts.length + '</small>')
     + card(bad ? 'bad' : '', t('需要关注', 'Needs attention'), bad)
     + card('', t('已调低优先级', 'Lowered priority'), count((a) => ['demoted', 'recovery_pending'].includes(a.route)), t('CPA 会尽量少用这些账号，恢复后自动还原。', 'CPA uses these last. Restored automatically after recovery.'))
-    + card('', t('今日调用', 'Calls today'), esc(state.requestsToday) + '<small> / ' + esc(state.config.budget || t('不限', 'no limit')) + '</small>', t('检测用掉的模型调用次数，UTC 零点重新计算。', 'Model calls used by checks. Resets at midnight UTC.'))
+    + card('', t('今日调用', 'Calls today'), '<span id="overviewCalls">' + esc(state.requestsToday) + '</span><small> / ' + esc(state.config.budget || t('不限', 'no limit')) + '</small>', t('检测用掉的模型调用次数，UTC 零点重新计算。', 'Model calls used by checks. Resets at midnight UTC.'))
     + '</section>';
 }
 
@@ -3860,7 +4000,7 @@ async function loadOverview(options = {}) {
 }
 
 function overviewView() {
-  return guardBanner() + overviewHero() + overviewMetrics() + overviewAccountsPanel() + overviewLatestPanel() + '<section class="panel">' + fold('feeds', t('操作记录', 'Activity'), feedsPanel(), 'big') + '</section>';
+  return guardBanner() + overviewHero() + overviewMetrics() + jobsPanel() + overviewAccountsPanel() + overviewLatestPanel() + '<section class="panel">' + fold('feeds', t('操作记录', 'Activity'), feedsPanel(), 'big') + '</section>';
 }
 
 const EVENT_TEXT = {
@@ -3904,16 +4044,14 @@ function hasRunningJob() {
 }
 
 function stopJobsPolling() {
-  if (jobsTimer) {
-    clearInterval(jobsTimer);
-    jobsTimer = null;
-  }
+  if (jobsTimer !== null) clearTimeout(jobsTimer);
+  jobsTimer = null;
 }
 
-function startJobsPolling() {
-  if (!hasRunningJob()) { stopJobsPolling(); return; }
-  if (jobsTimer) return;
-  jobsTimer = setInterval(pollJobs, 1500);
+function startJobsPolling(immediate = false) {
+  stopJobsPolling();
+  if (!state.connected || document.hidden) return;
+  jobsTimer = setTimeout(pollJobs, immediate ? 0 : hasRunningJob() ? 800 : 6000);
 }
 
 let bankTimer = null;
@@ -3951,10 +4089,80 @@ function typingInView() {
   return false;
 }
 
+function syncConcurrency(limit) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 32) return;
+  const preserveDraft = state.settingsDirty && state.settingsDraft?.concurrency !== state.savedConfig.concurrency;
+  state.config.concurrency = state.savedConfig.concurrency = limit;
+  if (!preserveDraft && state.settingsDraft) {
+    state.settingsDraft.concurrency = limit;
+    const input = document.getElementById('cfg-concurrency');
+    if (input && document.activeElement !== input && Number(input.value) !== limit) input.value = String(limit);
+  }
+}
+
+async function changeConcurrency(select) {
+  const limit = Number(select.value);
+  if (parallelLocked() || limit === state.config.concurrency) return;
+  state.busy.parallel = true;
+  select.disabled = true;
+  updateRunButton();
+  try {
+    const result = await api('concurrency', { limit });
+    syncConcurrency(result.concurrency);
+    toast(t('已保存并发上限', 'Parallel limit saved'), 'success');
+  } catch (err) {
+    if (err instanceof AuthError) handleAuthLost(err.message);
+    else toast(friendlyError(err), 'error');
+  } finally {
+    delete state.busy.parallel;
+    updateJobsDom();
+    updateRunButton();
+    startJobsPolling(true);
+  }
+}
+
+// Keep controls and finished account cards mounted as stream counters change.
+function refreshJobRows(box) {
+  const active = box.contains(document.activeElement) ? document.activeElement : null;
+  const next = document.createElement('template');
+  next.innerHTML = jobsInner();
+  const items = Array.from(next.content.children);
+  const current = Array.from(box.children);
+  items.forEach((node, i) => {
+    const old = current[i];
+    if (!old) { box.append(node); return; }
+    if (node.dataset.grid && node.dataset.grid === old.dataset.grid && node.childElementCount === old.childElementCount) {
+      Array.from(node.children).forEach((card, index) => {
+        const prev = old.children[index];
+        if (!prev.isEqualNode(card)) prev.replaceWith(card);
+      });
+    } else if (!old.isEqualNode(node)) {
+      old.replaceWith(node);
+    }
+  });
+  current.slice(items.length).forEach((node) => node.remove());
+  if (active?.dataset.action && !active.isConnected) {
+    const target = Array.from(box.querySelectorAll('[data-action]')).find((el) => el.dataset.action === active.dataset.action && el.dataset.id === active.dataset.id);
+    target?.focus({ preventScroll: true });
+  }
+}
+
 function updateJobsDom() {
-  const box = document.getElementById('jobsList');
-  if (box) box.innerHTML = jobsInner();
-  else if (state.tab === 'manual' && state.jobs.length) { render(); return; }
+  const panel = document.getElementById('jobsPanel');
+  if (panel) {
+    panel.hidden = !state.jobs.length;
+    const summary = document.getElementById('liveSummary');
+    const text = liveSummary();
+    if (summary.innerHTML !== text) summary.innerHTML = text;
+    refreshJobRows(document.getElementById('jobsList'));
+  }
+  const select = document.getElementById('parallelAccounts');
+  if (select) {
+    select.disabled = !!parallelLocked();
+    if (!state.busy.parallel && select.value !== String(state.config.concurrency)) select.value = String(state.config.concurrency);
+  }
+  const metric = document.getElementById('overviewCalls');
+  if (metric) metric.textContent = state.requestsToday;
   updateNavBadge();
 }
 
@@ -3971,16 +4179,32 @@ function refreshVisibleAccountList() {
 }
 
 async function pollJobs() {
-  if (!state.connected || state.pollingJobs) return;
+  if (!state.connected || state.pollingJobs || document.hidden) return;
+  if (state.refreshing || loadingState || state.busy.parallel) { startJobsPolling(); return; }
+  const seq = stateSeq;
   state.pollingJobs = true;
   try {
     const res = await api('jobs');
+    if (!state.connected || seq !== stateSeq || state.busy.parallel) return;
     const jobs = arr(res.jobs).map(normalizeJob);
-    const runningBefore = new Set(state.jobs.filter((job) => job.status === 'running').map((job) => job.id));
-    const finishedNow = jobs.filter((job) => runningBefore.has(job.id) && job.status !== 'running');
+    const previous = new Map(state.jobs.map((job) => [job.id, job.status]));
+    const finishedNow = jobs.filter((job) => job.status !== 'running' && (!previous.has(job.id) || previous.get(job.id) === 'running'));
+    state.jobsStale = false;
+    syncConcurrency(res.concurrency);
+    if (res.requests_today !== undefined && state.requestsToday !== res.requests_today) {
+      state.requestsToday = num(res.requests_today);
+      for (const scope of ['manual', 'settings', 'plan']) updateTestNote(scope);
+      document.querySelectorAll('[data-plan-note]').forEach((el) => {
+        const plan = state.plans.find((p) => p.id === el.dataset.planNote);
+        if (plan) el.textContent = testNote('plan', plan.test);
+      });
+    }
     state.jobs = jobs;
+    for (const job of finishedNow) if (!state.jobExpanded.has(job.id)) state.jobExpanded.set(job.id, true);
+    for (const id of state.jobExpanded.keys()) if (!jobs.some((job) => job.id === id)) state.jobExpanded.delete(id);
     if (finishedNow.length) {
-      await loadState({ silent: true });
+      updateJobsDom();
+      if (!await loadState({ silent: true })) return;
       if (state.tab === 'overview') loadOverview({ silent: true });
       else state.overview.loaded = false;
       if (state.tab === 'history' && !typingInView()) queryHistory();
@@ -4004,7 +4228,7 @@ async function pollJobs() {
           toast(t('检测任务失败', 'Job failed'), 'error', job.failed ? t('未完成 ' + job.failed + ' 个账号', job.failed + ' unfinished accounts') : t('请检查操作记录。', 'Check the activity log.'));
         }
       }
-      if (typingInView()) {
+      if (typingInView() || document.activeElement?.tagName === 'SELECT' || state.tab === 'settings') {
         updateJobsDom();
         refreshVisibleAccountList();
       } else {
@@ -4013,14 +4237,16 @@ async function pollJobs() {
     } else {
       updateJobsDom();
     }
-    if (!hasRunningJob()) stopJobsPolling();
   } catch (err) {
-    if (err instanceof AuthError) {
-      stopJobsPolling();
-      handleAuthLost(err.message);
+    if (seq !== stateSeq || !state.connected) return;
+    if (err instanceof AuthError) handleAuthLost(err.message);
+    else {
+      state.jobsStale = true;
+      updateJobsDom();
     }
   } finally {
     state.pollingJobs = false;
+    startJobsPolling();
   }
 }
 
@@ -4141,7 +4367,38 @@ function toggleLang() {
   render();
 }
 
+function runBudgetNote(count, test, scope) {
+  const { base, max } = testCalls(test, scope);
+  const available = Math.max(0, state.config.budget - state.requestsToday);
+  const parallel = Math.min(count, state.config.concurrency);
+  let note = t(' 最多同时查 ' + parallel + ' 个账号。', ' Up to ' + parallel + ' accounts at once.');
+  if (state.config.budget > 0) {
+    note += t(' 今日剩余 ' + available + ' 次。', ' ' + available + ' calls left today.');
+    if (available < base) {
+      note += t(' 单个账号需预留 ' + base + ' 次，当前预算不足，任务将跳过。', ' Each account needs ' + base + ' reserved calls. This run would be skipped.');
+    } else if (available < count * base) {
+      note += t(' 若全部账号都执行完整检测需 ' + count * base + ' 次，部分账号可能跳过。', ' All full checks would need ' + count * base + ' calls. Some accounts may be skipped.');
+    } else if (available < count * max) {
+      note += t(' 若需补采，剩余次数可能不够。', ' Some replacement samples may not fit the budget.');
+    }
+  }
+  return note;
+}
+
+async function trackStartedJob(res) {
+  if (res?.id) state.jobExpanded.set(res.id, true);
+  await loadState({ silent: true });
+  if (!state.connected) return;
+  if (res?.id && state.jobs.some((j) => j.id === res.id && j.status !== 'running')) {
+    state.history.loaded = false;
+    state.overview.loaded = false;
+    if (state.tab === 'overview') loadOverview({ silent: true });
+  }
+  startJobsPolling(true);
+}
+
 async function runTest(ids, options = {}) {
+  if (state.busy.parallel) return;
   const list = uniqueValues((ids || []).map(String));
   if (!list.length) {
     toast(t('请至少选择一个账号。', 'Select at least one account.'), 'error');
@@ -4153,12 +4410,14 @@ async function runTest(ids, options = {}) {
   const apply = state.config.allow_manual && (options.apply === undefined ? !!state.manualApply : !!options.apply);
   const maxCalls = list.length * testCalls(test, 'manual').max;
   if (!maxCalls) { toast(testNote('manual', test), 'error'); return; }
-  if (!await confirmDialog({title:t('开始检测','Start test'),message:t('已选 '+list.length+' 个账号，最多发起 '+maxCalls+' 次模型调用。',list.length+' accounts, up to '+maxCalls+' model calls.')+(apply?t('结果会计入账号状态。',' Results count toward account status.'):''),confirmLabel:t('开始','Start'),danger:apply&&state.config.action==='auto'}))return;
+  if (!await confirmDialog({ title: t('开始检测', 'Start test'),
+    message: t('已选 ' + list.length + ' 个账号，最多发起 ' + maxCalls + ' 次模型调用。', list.length + ' accounts, up to ' + maxCalls + ' model calls.')
+      + runBudgetNote(list.length, test, 'manual') + (apply ? t('结果会计入账号状态。', ' Results count toward account status.') : ''),
+    confirmLabel: t('开始', 'Start'), danger: apply && state.config.action === 'auto' })) return;
   await runAction('run', async () => {
     const res = await api('run', { ids: list, test, apply });
-    await loadState({ silent: true });
-    toast(t('已开始检测 ' + list.length + ' 个账号', 'Started a run for ' + list.length + ' accounts'), 'success', res && res.id ? t('任务 ', 'Job ') + res.id : '');
-    startJobsPolling();
+    await trackStartedJob(res);
+    if (state.connected) toast(t('已提交 ' + list.length + ' 个账号', 'Submitted ' + list.length + ' accounts'), 'info');
   });
 }
 
@@ -4248,10 +4507,8 @@ async function cancelJob(id) {
 
 async function retryJob(id) {
   await runAction('job:' + id, async () => {
-    await api('retry', { id });
-    await loadState({ silent: true });
-    toast(t('已启动重试，结果不计入调权', 'Retry started. Priority will not change.'));
-    startJobsPolling();
+    await trackStartedJob(await api('retry', { id }));
+    if (state.connected) toast(t('已提交重试，结果不计入调权', 'Retry submitted. Priority will not change.'), 'info');
   });
 }
 
@@ -4261,13 +4518,11 @@ async function startPlan(id) {
   const count=state.accounts.filter(a=>(!plan.include.length||plan.include.includes(a.id))&&!plan.exclude.includes(a.id)&&(!plan.subscription||plan.subscription===a.subscription)).length;
   const limit = count * testCalls(plan.test, 'plan').max;
   if (!await confirmDialog({ title: t('立即执行巡检', 'Run inspection now'),
-    message: t('计划「' + plan.name + '」覆盖 ' + count + ' 个账号，最多调用 ' + limit + ' 次。结果会计入账号状态。', 'Plan ' + plan.name + ' covers ' + count + ' accounts, up to ' + limit + ' calls. Results count toward account status.'),
+    message: t('计划「' + plan.name + '」覆盖 ' + count + ' 个账号，最多调用 ' + limit + ' 次。结果会计入账号状态。', 'Plan ' + plan.name + ' covers ' + count + ' accounts, up to ' + limit + ' calls. Results count toward account status.') + runBudgetNote(count, plan.test, 'plan'),
     confirmLabel: t('执行', 'Run') })) return;
   await runAction('plan-start:' + id, async () => {
-    await api('start_plan', { id });
-    await loadState({ silent: true });
-    toast(t('计划已启动', 'Plan started'));
-    startJobsPolling();
+    await trackStartedJob(await api('start_plan', { id }));
+    if (state.connected) toast(t('计划已提交', 'Plan submitted'), 'info');
   });
 }
 
@@ -4358,6 +4613,11 @@ async function onClick(ev) {
     const start = new Date(Date.now()-Number(target.dataset.days)*86400000);
     state.history.from=new Date(start-start.getTimezoneOffset()*60000).toISOString().slice(0,16);
     state.history.to=''; state.history.offset=0; await queryHistory(); return;
+  }
+  if (action === 'toggle-progress') {
+    state.jobExpanded.set(id, target.getAttribute('aria-expanded') !== 'true');
+    updateJobsDom();
+    return;
   }
   if (action === 'toggle-jobs') { state.jobsAll = !state.jobsAll; updateJobsDom(); return; }
   if (action === 'goto') { switchTab(target.dataset.goto || 'overview'); return; }
@@ -4538,6 +4798,7 @@ function onChange(ev) {
   const el = ev.target;
   if (!el || !el.dataset) return;
   const ds = el.dataset;
+  if (el.id === 'parallelAccounts') { changeConcurrency(el); return; }
   if (ds.testPreset) { onTestPresetChange(el); return; }
   if (ds.planSwitch) { togglePlan(ds.planSwitch); return; }
   if (ds.planPick !== undefined) { state.planPick = el.value; rerenderPlanDialog(el.id); return; }
@@ -4661,6 +4922,7 @@ function init() {
   initTheme();
   resolveInitialKey();
   applyTheme();
+  document.addEventListener('visibilitychange', () => startJobsPolling(true));
   document.addEventListener('click', onClick);
   document.addEventListener('input', onInput);
   document.addEventListener('change', onChange);

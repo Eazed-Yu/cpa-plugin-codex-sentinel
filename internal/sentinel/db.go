@@ -24,25 +24,27 @@ import (
 var schema string
 
 type App struct {
-	db       *sql.DB
-	lock     *os.File
-	bank     *fingerprint.Store
-	call     func(string, any, any) error
-	ctx      context.Context
-	stop     context.CancelFunc
-	once     sync.Once
-	wg       sync.WaitGroup
-	mu       sync.Mutex // serializes admissions, policy decisions and configuration changes
-	cfg      Config
-	epoch    uint64
-	guard    string
-	busy     map[string]string
-	active   map[string]context.CancelFunc
-	plans    map[string]bool
-	opening  map[string]bool // bootstrap callbacks not yet handed to the stream reader
-	slots    int
-	holds    map[string]int // remaining calls per admitted account, protected by mu
-	updating bool
+	progress      progressBook
+	budgetChanged chan struct{}
+	db            *sql.DB
+	lock          *os.File
+	bank          *fingerprint.Store
+	call          func(string, any, any) error
+	ctx           context.Context
+	stop          context.CancelFunc
+	once          sync.Once
+	wg            sync.WaitGroup
+	mu            sync.Mutex // serializes admissions, policy decisions and configuration changes
+	cfg           Config
+	epoch         uint64
+	guard         string
+	busy          map[string]string
+	active        map[string]context.CancelFunc
+	plans         map[string]bool
+	opening       map[string]bool // bootstrap callbacks not yet handed to the stream reader
+	slots         int
+	holds         map[string]int // remaining calls per admitted account, protected by mu
+	updating      bool
 }
 
 func uid() string { var b [12]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
@@ -204,6 +206,10 @@ func Open(dir string, call func(string, any, any) error) (*App, error) {
 	}
 	if e = a.observeBank(); e != nil {
 		return nil, e
+	}
+	if err := a.restoreProgress(); err != nil {
+		// A damaged historical result must not block new inspections.
+		_ = logEvent(a.db, "audit", "", "progress_unavailable", "history")
 	}
 	a.spawn(a.worker)
 	a.spawn(a.notifier)

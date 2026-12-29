@@ -118,14 +118,15 @@ func TestRoundIsolationAndConservativeRanking(t *testing.T) {
 
 func TestBudgetHoldsProtectOtherInspections(t *testing.T) {
 	a := evidenceDB(t)
-	if !a.hold("a", 8, 4) || !a.hold("b", 8, 4) || a.charge("b", 8, true) || a.hold("c", 8, 1) {
+	hold := func(id string, limit, n int) bool { ok, _ := a.tryHold(id, limit, n); return ok }
+	if !hold("a", 8, 4) || !hold("b", 8, 4) || a.charge("b", 8, true) || hold("c", 8, 1) {
 		t.Fatal("overcommitted")
 	}
 	if !a.charge("a", 8, false) {
 		t.Fatal("screen rejected")
 	}
 	a.release("a")
-	if !a.charge("b", 8, true) || a.hold("c", 8, 3) || !a.hold("c", 8, 2) {
+	if !a.charge("b", 8, true) || hold("c", 8, 3) || !hold("c", 8, 2) {
 		t.Fatal("unused capacity or optional replacement miscounted")
 	}
 	for range 4 {
@@ -138,7 +139,7 @@ func TestBudgetHoldsProtectOtherInspections(t *testing.T) {
 			t.Fatal("lost reservation")
 		}
 	}
-	if a.charge("b", 8, true) || a.hold("d", 8, 1) {
+	if a.charge("b", 8, true) || hold("d", 8, 1) {
 		t.Fatal("daily limit exceeded")
 	}
 }

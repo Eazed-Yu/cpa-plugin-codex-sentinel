@@ -1,8 +1,10 @@
 package sentinel
 
 import (
-	"cpa-plugin-codex-sentinel/internal/fingerprint"
+	"context"
 	"slices"
+
+	"cpa-plugin-codex-sentinel/internal/fingerprint"
 )
 
 // Reserve capacity before the first call. One active inspection per account
@@ -18,44 +20,79 @@ func (t Test) calls(c Config) int {
 	return n
 }
 
-// Caller holds mu. Outstanding holds also count across UTC midnight.
-func (a *App) fits(limit, extra int) bool {
-	if limit == 0 {
-		return true
+// A concurrent screen can release three fingerprint calls. Do not report a
+// permanent budget skip while a peer only holds the required capacity.
+func (a *App) awaitBudget(ctx context.Context, t target, limit, n int) bool {
+	for ctx.Err() == nil {
+		ok, wait := a.tryHold(t.ID, limit, n)
+		if wait == nil {
+			return ok
+		}
+		t.watch.stage("waiting_budget")
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return false
+		}
 	}
-	var used int
-	if a.db.QueryRow("SELECT coalesce((SELECT used FROM budget WHERE day=?),0)", now()/86400).Scan(&used) != nil {
-		return false
-	}
-	for _, n := range a.holds {
-		used += n
-	}
-	return used+extra <= limit
+	return false
 }
 
-func (a *App) hold(id string, limit, n int) bool {
+func (a *App) tryHold(id string, limit, n int) (bool, <-chan struct{}) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if _, busy := a.holds[id]; busy || !a.fits(limit, n) {
-		return false
+	if _, busy := a.holds[id]; busy {
+		return false, nil
+	}
+	if limit > 0 {
+		used, err := a.requestsToday()
+		if err != nil || used+n > limit {
+			return false, nil
+		}
+		if used+n+a.held() > limit {
+			if a.budgetChanged == nil {
+				a.budgetChanged = make(chan struct{})
+			}
+			return false, a.budgetChanged
+		}
 	}
 	if a.holds == nil {
 		a.holds = make(map[string]int)
 	}
 	a.holds[id] = n
-	return true
+	return true, nil
 }
+
+// Caller holds mu. Outstanding holds also count across UTC midnight.
+func (a *App) held() int {
+	total := 0
+	for _, n := range a.holds {
+		total += n
+	}
+	return total
+}
+func (a *App) notifyBudget() {
+	if a.budgetChanged != nil {
+		close(a.budgetChanged)
+		a.budgetChanged = nil
+	}
+}
+
 func (a *App) release(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	delete(a.holds, id)
+	a.notifyBudget()
 }
 
 // An optional replacement must never consume another slot's reservation.
 func (a *App) charge(id string, limit int, replacement bool) bool {
 	if replacement {
-		if !a.fits(limit, 1) {
-			return false
+		if limit > 0 {
+			used, err := a.requestsToday()
+			if err != nil || used+a.held()+1 > limit {
+				return false
+			}
 		}
 	} else if a.holds[id] < 1 {
 		return false
@@ -66,5 +103,6 @@ func (a *App) charge(id string, limit int, replacement bool) bool {
 	if !replacement {
 		a.holds[id]--
 	}
+	a.notifyBudget()
 	return true
 }

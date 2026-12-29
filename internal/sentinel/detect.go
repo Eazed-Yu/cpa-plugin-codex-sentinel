@@ -124,7 +124,7 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 		r.Elapsed = time.Since(start).Milliseconds()
 		r.Time = now()
 	}()
-	if !a.hold(t.ID, c.Budget, opt.calls(c)) {
+	if !a.awaitBudget(ctx, t, c.Budget, opt.calls(c)) {
 		r.fail("budget")
 		return
 	}
@@ -138,8 +138,9 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 			r.Reason = "outside_audio_baseline"
 		} else {
 			r.Audio = "correct"
-			for range opt.AudioCount {
-				s := Sample{Kind: "audio", Model: opt.AudioModel, Challenge: tones()}
+			for slot := range opt.AudioCount {
+				s := Sample{Kind: "audio", Model: opt.AudioModel, Challenge: tones(), Slot: slot + 1}
+				t.watch.publish(r, "audio", &s)
 				answer, called := a.probe(ctx, t, c, &s)
 				if s.Error == "" && s.Outcome == "" {
 					s.Outcome, s.Answer = audioOutcome(s.Challenge, answer)
@@ -208,6 +209,7 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 				}
 				s := Sample{Kind: "fingerprint", Model: opt.Model, Language: p.Language, Challenge: p.Prompt,
 					Round: round, Slot: slot + 1, Attempt: attempt, ExpectedCount: p.ExpectedCount}
+				t.watch.publish(r, "fingerprint", &s)
 				answer, called := a.probe(ctx, t, c, &s)
 				if s.Error == "" {
 					s.Outcome = "invalid"
@@ -238,7 +240,9 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 				replacement = false
 			}
 		}
+		t.watch.publish(r, "scoring", nil)
 		r.recordRound(samples, bank.Rank)
+		t.watch.publish(r, "scoring", nil)
 		if round < opt.Rounds && j.ID != "" {
 			// A process interruption must not erase an already scored group.
 			checkpoint := r

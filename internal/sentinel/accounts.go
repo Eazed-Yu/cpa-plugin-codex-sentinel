@@ -21,6 +21,7 @@ type entry struct {
 	Priority, Success, Failed         int
 }
 type target struct {
+	watch *tracker
 	Account
 	file    entry
 	present bool
