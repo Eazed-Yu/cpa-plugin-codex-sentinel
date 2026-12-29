@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"sync"
 	"time"
+
+	"cpa-plugin-codex-sentinel/internal/fingerprint"
 )
 
 type outputItem struct {
@@ -167,33 +168,107 @@ func (p *responseStream) failure(s *Sample, code string) (string, string) {
 	if s.StreamError == "" {
 		s.StreamError = code
 	}
-	if s.Kind == "fingerprint" && code != "cancelled" {
-		s.Answer = numberExcerpt(p.text())
-		s.Numbers = len(strings.Fields(s.Answer))
+	if s.Kind == "fingerprint" {
+		// A single oversize frame must not trigger an unbounded diagnostic parse.
+		text := p.text()
+		text = text[:min(len(text), maxFingerprintText)]
+		s.Numbers = len(fingerprint.ParseNumbers(text))
+		if code != "cancelled" {
+			s.Answer = numberExcerpt(text)
+		}
 	}
 	return "", code
 }
 
-func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start time.Time, watch *tracker) (string, string) {
-	closeStream := sync.OnceFunc(func() { a.closeStream(h.ID) })
-	defer closeStream()
-	stop := context.AfterFunc(ctx, closeStream)
-	defer stop()
-	var p responseStream
-	var drain *time.Timer
-	var nextUpdate int64
-	for {
-		var c struct {
-			Payload []byte
-			Done    bool
-			Error   string
+const (
+	maxFingerprintText = 16 << 10
+	firstNumberTimeout = 30 * time.Second
+	numberIdleTimeout  = 15 * time.Second
+	finishTimeout      = 3 * time.Second
+)
+
+type streamChunk struct {
+	Payload []byte
+	Done    bool
+	Error   string
+	err     error
+}
+
+// The ABI read is synchronous and may outlive stream_close. Keep it off the
+// deadline path and never let a late callback touch the sample or tracker.
+func (a *App) streamChunks(id string, reads <-chan struct{}) <-chan streamChunk {
+	// One reply per request. A read finishing after cancellation can drop
+	// its result into the buffer and exit without waiting for the caller.
+	chunks := make(chan streamChunk, 1)
+	a.spawn(func() {
+		defer close(chunks)
+		for range reads {
+			var c streamChunk
+			c.err = a.call("host.model.stream_read", map[string]string{"stream_id": id}, &c)
+			chunks <- c
 		}
-		err := a.call("host.model.stream_read", map[string]string{"stream_id": h.ID}, &c)
+	})
+	return chunks
+}
+
+func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start time.Time, t target) (string, string) {
+	reads := make(chan struct{}, 1)
+	chunks := a.streamChunks(h.ID, reads)
+	var interrupted bool
+	defer func() {
+		close(reads)
+		if !interrupted {
+			a.closeStream(h.ID)
+			return
+		}
+		// Keep a stuck host call within the same account/concurrency bound
+		// as a late execute_stream. Unload must still wait for both calls.
+		a.mu.Lock()
+		a.opening[t.ID] = true
+		a.mu.Unlock()
+		a.spawn(func() {
+			defer func() {
+				a.mu.Lock()
+				delete(a.opening, t.ID)
+				a.mu.Unlock()
+			}()
+			a.closeStream(h.ID)
+			for range chunks {
+			}
+		})
+	}()
+
+	var p responseStream
+	var nextUpdate int64
+	var highWater int
+	timer := time.NewTimer(time.Until(start.Add(firstNumberTimeout)))
+	defer timer.Stop()
+	reason := "fingerprint_stalled"
+	if s.Kind != "fingerprint" {
+		timer.Stop()
+	}
+	for {
+		reads <- struct{}{}
+		var c streamChunk
+		var ok bool
+		select {
+		case <-ctx.Done():
+			interrupted = true
+			return p.failure(s, classify(ctx.Err()))
+		case <-timer.C:
+			interrupted = true
+			return p.failure(s, reason)
+		case c, ok = <-chunks:
+		}
 		if ctx.Err() != nil {
+			interrupted = true
 			return p.failure(s, classify(ctx.Err()))
 		}
-		if err != nil {
-			return p.failure(s, classify(err))
+		if !ok {
+			return p.failure(s, "incomplete")
+		}
+		if c.err != nil {
+			return p.failure(s, classify(c.err))
 		}
 		if c.Error != "" {
 			return p.failure(s, classify(errors.New(c.Error)))
@@ -204,26 +279,39 @@ func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start t
 				s.TTFB = s.ProgressMS
 			}
 		}
+		wasComplete := p.complete
+		previous := p.text()
 		if code := p.feed(c.Payload, c.Done, s); code != "" {
 			return p.failure(s, code)
 		}
-		if watch != nil && len(c.Payload) > 0 && (s.ProgressMS >= nextUpdate || p.complete) {
-			watch.receive(*s, p.text())
+		if s.Kind == "fingerprint" && previous != p.text() {
+			// Bound repeated parsing even if the upstream ignores max_output_tokens.
+			if len(p.text()) > maxFingerprintText {
+				return p.failure(s, "response_too_large")
+			}
+			s.Numbers = len(fingerprint.ParseNumbers(p.text()))
+		}
+		if p.complete && !wasComplete {
+			// CPA records success on EOF. Bound the drain even when more
+			// frames arrive, and never score a stream that failed to finish.
+			reason = "incomplete"
+			timer.Reset(time.Second)
+		} else if !p.complete && s.Numbers > highWater && highWater < s.ExpectedCount {
+			highWater = s.Numbers
+			if highWater >= s.ExpectedCount {
+				// More numbers must not extend the terminal-event deadline.
+				reason = "fingerprint_overrun"
+				timer.Reset(finishTimeout)
+			} else {
+				timer.Reset(numberIdleTimeout)
+			}
+		}
+		if t.watch != nil && len(c.Payload) > 0 && (s.ProgressMS >= nextUpdate || p.complete) {
+			t.watch.receive(*s)
 			nextUpdate = s.ProgressMS + 200
 		}
 		if c.Done {
 			return p.text(), ""
-		}
-		if p.complete && drain == nil {
-			// CPA records credential success on EOF. Give it a short grace
-			// period, then cancel any blocked read via the stream handle.
-			// probe still requires positive runtime accounting on this path.
-			grace := time.Second
-			if deadline, ok := ctx.Deadline(); ok {
-				grace = min(grace, time.Until(deadline)/2)
-			}
-			drain = time.AfterFunc(grace, closeStream)
-			defer drain.Stop()
 		}
 	}
 }

@@ -244,6 +244,8 @@ export const en: Messages = {
     invalid_event: "Invalid stream event.",
     response_failed: "Upstream reported a failed response.",
     response_too_large: "Response too large.",
+    fingerprint_stalled: "Stopped waiting for more valid numbers.",
+    fingerprint_overrun: "Number target reached, but the response did not finish in time.",
     connection_reset: "Upstream connection reset.",
     connection_closed: "Upstream connection closed.",
     unexpected_eof: "Response stream ended unexpectedly.",

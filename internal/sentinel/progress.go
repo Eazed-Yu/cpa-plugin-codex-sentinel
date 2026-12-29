@@ -4,8 +4,6 @@ import (
 	"slices"
 	"sync"
 	"time"
-
-	"cpa-plugin-codex-sentinel/internal/fingerprint"
 )
 
 // Only the management API sees live snapshots. They never enter job records,
@@ -95,15 +93,12 @@ func (t *tracker) publish(r evidence, stage string, current *Sample) {
 
 // Called on the reader goroutine at most a few times per second. The numeric
 // count is provisional until the completed response has passed routing checks.
-func (t *tracker) receive(s Sample, text string) {
+func (t *tracker) receive(s Sample) {
 	if t == nil {
 		return
 	}
 	m := metrics(s)
 	m.Outcome = "running"
-	if s.Kind == "fingerprint" {
-		m.Numbers = min(s.ExpectedCount, len(fingerprint.ParseNumbers(text)))
-	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if n := len(t.state.Samples); n > 0 && !t.sampleStart.IsZero() {

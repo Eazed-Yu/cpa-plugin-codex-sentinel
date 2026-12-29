@@ -37,20 +37,22 @@ func TestParallelProgressIsolation(t *testing.T) {
 	fp := Sample{Kind: "fingerprint", Round: 1, Slot: 1, ExpectedCount: 300, ReceivedBytes: 450}
 	a.publish(r, "fingerprint", &fp)
 	z.publish(evidence{Result: Result{Account: "beta"}}, "audio", &audio)
-	a.receive(fp, "1 2 3")
+	fp.Numbers = 3
+	a.receive(fp)
 	old := b.get("j")
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		for range 100 {
-			a.receive(fp, "3 4 5 6 7")
+			fp.Numbers = 5
+			a.receive(fp)
 		}
 	}()
 	go func() {
 		defer wg.Done()
 		for range 100 {
-			z.receive(audio, "PRIVATE")
+			z.receive(audio)
 		}
 	}()
 	for range 100 {

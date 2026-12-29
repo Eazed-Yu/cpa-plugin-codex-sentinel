@@ -41,7 +41,7 @@ type App struct {
 	busy          map[string]string
 	active        map[string]context.CancelFunc
 	plans         map[string]bool
-	opening       map[string]bool // bootstrap callbacks not yet handed to the stream reader
+	opening       map[string]bool // outstanding bootstrap or aborted stream callbacks
 	slots         int
 	holds         map[string]int // remaining calls per admitted account, protected by mu
 	updating      bool

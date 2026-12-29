@@ -133,10 +133,13 @@ func request(t target, s Sample) map[string]any {
 		parts = append(parts, map[string]string{"type": "input_audio", "audio_url": "data:audio/wav;base64," + wav(s.Challenge)})
 	}
 	body := map[string]any{"model": s.Model, "stream": true, "store": false, "instructions": "Follow the user request exactly. Do not use tools.", "input": []any{map[string]any{"role": "user", "content": parts}}}
-	// CPA v8.1.40 advertises low as Astra's minimum effort. Leave audio
-	// and unknown models on their defaults, including custom aliases.
-	if s.Kind == "fingerprint" && s.Model == "gpt-6.3-astra" {
-		body["reasoning"] = map[string]string{"effort": "low"}
+	if s.Kind == "fingerprint" {
+		// Allow room for reasoning and separators around the 292–332 numbers.
+		body["max_output_tokens"] = 2048
+		// CPA v8.1.40 advertises low as Astra's minimum effort.
+		if s.Model == "gpt-6.3-astra" {
+			body["reasoning"] = map[string]string{"effort": "low"}
+		}
 	}
 	return map[string]any{"entry_protocol": "openai-response", "exit_protocol": "openai-response", "forced_provider": "codex", "auth_id": t.file.ID, "model": s.Model, "stream": true, "body": []byte(encode(body))}
 }
@@ -219,9 +222,17 @@ func (a *App) probe(parent context.Context, t target, c Config, s *Sample) (stri
 	}
 	a.opening[t.ID] = true
 	a.mu.Unlock()
-	h, e := a.openStream(ctx, t.ID, request(t, *s))
+	openCtx := ctx
+	if s.Kind == "fingerprint" {
+		var stop context.CancelFunc
+		openCtx, stop = context.WithDeadline(ctx, start.Add(firstNumberTimeout))
+		defer stop()
+	}
+	h, e := a.openStream(openCtx, t.ID, request(t, *s))
 	var text string
 	switch {
+	case e == context.DeadlineExceeded && openCtx.Err() != nil && ctx.Err() == nil:
+		s.Error = "fingerprint_stalled"
 	case e != nil:
 		s.Error = classify(e)
 	case h.ID == "":
@@ -230,7 +241,7 @@ func (a *App) probe(parent context.Context, t target, c Config, s *Sample) (stri
 		a.closeStream(h.ID)
 		s.Error = "http_" + strconv.Itoa(h.Status)
 	default:
-		text, s.Error = a.readStream(ctx, h, s, start, t.watch)
+		text, s.Error = a.readStream(ctx, h, s, start, t)
 	}
 	if ctx.Err() != nil {
 		s.Error = classify(ctx.Err())

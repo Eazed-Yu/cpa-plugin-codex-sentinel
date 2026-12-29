@@ -82,7 +82,7 @@ func TestHealthTransitions(t *testing.T) {
 	if h.Bad != 1 {
 		t.Fatal("too early")
 	}
-	for _, code := range []string{"http_429", "http_401", "http_403", "timeout", "bank_unavailable", "insufficient_samples", "routing_mismatch", "config_changed", "cancelled"} {
+	for _, code := range []string{"http_429", "http_401", "http_403", "timeout", "fingerprint_stalled", "fingerprint_overrun", "bank_unavailable", "insufficient_samples", "routing_mismatch", "config_changed", "cancelled"} {
 		x := r
 		x.Time = 2000
 		x.fail(code)

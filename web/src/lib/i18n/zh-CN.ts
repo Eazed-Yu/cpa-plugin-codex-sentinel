@@ -242,6 +242,8 @@ export const zhCN = {
     invalid_event: "流事件无法解析。",
     response_failed: "上游返回失败事件。",
     response_too_large: "响应过大。",
+    fingerprint_stalled: "未及时收到新的有效数字，已停止采集。",
+    fingerprint_overrun: "数字已收够，但上游未按时结束，已停止采集。",
     connection_reset: "上游连接被重置。",
     connection_closed: "上游连接已关闭。",
     unexpected_eof: "响应流意外结束。",
