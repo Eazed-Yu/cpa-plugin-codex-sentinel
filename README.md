@@ -12,7 +12,7 @@
 
 [下载最新发布包及校验和](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/latest) · [构建状态](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
 
-1. 选择对应平台的 `cpa-codex-sentinel_0.5.0_linux_amd64.zip` 或 `..._arm64.zip`。校验 `checksums.txt`，把 ZIP 根目录内的 **cpa-codex-sentinel.so** 解压到 CPA 的插件目录。不要放入认证目录，勿更名。
+1. 选择对应平台的 `cpa-codex-sentinel_0.5.1_linux_amd64.zip` 或 `..._arm64.zip`。校验 `checksums.txt`，把 ZIP 根目录内的 **cpa-codex-sentinel.so** 解压到 CPA 的插件目录。不要放入认证目录，勿更名。
 2. 合并配置，保留现有管理鉴权、插件和路由设置。示例：
 
 ```yaml
@@ -51,7 +51,9 @@ plugins:
 
 在「检测 → 检测策略 → 问答匹配」填写问题，选「包含文本」「完全相同」或「自定义正则」，可忽略大小写。例如问题为「请只回复 OK」，正则 `^OK[.!]?$` 接受 OK、OK. 和 OK!。按去除首尾空白后的完整回答匹配；正则使用 Go RE2，默认搜索子串，不加斜杠。问题上限 2000 字符，规则上限 256 字符。无效或过于复杂的规则会在扣费前被拒绝；空回答、未完成、路由异常、文本超过 16 KiB 均不判命中或未命中。
 
-填写名称可保存、覆盖、载入或删除当前浏览器的明文预设。保存时插件只校验规则，不调用模型。每个选中账号手动发起 1 次请求，沿用预算、并发和隔离限制；不支持计划、默认策略和任务重试，不改变健康、调权、连续确认或指纹趋势。插件记录保留预设名、匹配结论和请求指标，不保存问题、规则或原始回答。问题会发给上游，请不要填写密钥或敏感信息。
+填写名称可保存、覆盖、载入或删除当前浏览器的明文预设。保存时插件只校验规则，不调用模型。每个选中账号手动发起 1 次请求，沿用预算、并发和隔离限制；不支持计划、默认策略和任务重试，不改变健康、调权、连续确认或指纹趋势。
+
+在「记录 → 查看问答」直接核对当次问题、匹配规则与原始回答。命中时显示首次匹配的片段，可定位高亮或复制；未命中时保留完整回答供对照。0.5.1 起，问题和规则按任务保存，完整且通过路由验证的回答按账号保存，随历史记录清理。取消、失败不保留回答。仅管理详情返回正文，不进入进度和列表。旧记录无法补回原文。问题会发给上游，插件数据库和备份中也可能包含明文，请勿填写敏感信息。
 
 ### 运行与判定
 
@@ -72,7 +74,7 @@ make tools
 make web-install && make web
 export PATH="$HOME/.local/bin:$PATH"
 go test ./... && go test -race ./... && go vet ./...
-make dist VERSION=0.5.0
+make dist VERSION=0.5.1
 (cd dist && sha256sum -c checksums.txt)
 python3 scripts/host-smoke.py /path/to/CLIProxyAPI dist/cpa-codex-sentinel.so
 ```

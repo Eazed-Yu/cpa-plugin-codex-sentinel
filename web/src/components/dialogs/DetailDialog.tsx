@@ -22,6 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { QuestionEvidence } from "@/components/dialogs/QuestionEvidence"
 import { Progress } from "@/components/ui/progress"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
@@ -245,7 +246,7 @@ function SampleCard({
         </Alert>
       )}
 
-      {(sample.challenge || sample.answer) && (
+      {kind !== "question" && (sample.challenge || sample.answer) && (
         <Collapsible open={qaOpen} onOpenChange={setQaOpen}>
           <CollapsibleTrigger asChild>
             <button
@@ -402,7 +403,9 @@ function DetailBody({ data }: { data: DetailResponse }) {
         <p className="text-xs text-muted-foreground">{msg.detail.partialHint}</p>
       ) : null}
 
-      {/* Visual comparison strip: Target -> Fingerprint + Confidence + Reported */}
+      {result.mode === "question" ? (
+        <QuestionEvidence data={data} />
+      ) : (
       <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface-subtle p-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex flex-col gap-0.5">
@@ -416,7 +419,7 @@ function DetailBody({ data }: { data: DetailResponse }) {
           <ArrowRightIcon className="mt-3.5 size-3.5 text-muted-foreground" />
           <div className="flex flex-col gap-0.5">
             <span className="text-[10.5px] text-muted-foreground">
-              {result.mode === "question" ? msg.manual.question.name : msg.detail.fingerprint}
+              {msg.detail.fingerprint}
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <Badge
@@ -486,6 +489,7 @@ function DetailBody({ data }: { data: DetailResponse }) {
           )}
         </div>
       </div>
+      )}
 
       {/* Fingerprint rounds */}
       {rounds.length > 0 && (
@@ -594,7 +598,7 @@ function DetailBody({ data }: { data: DetailResponse }) {
             className="flex w-full items-center justify-between py-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
           >
             <span>
-              {fmtMsg(msg.detail.samplesTitle, { count: samples.length })}
+              {result.mode === "question" ? msg.detail.question.transport : fmtMsg(msg.detail.samplesTitle, { count: samples.length })}
             </span>
             <ChevronDownIcon
               className={cn(
@@ -783,7 +787,7 @@ export function DetailDialog() {
     >
       <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
         <DialogHeader className="border-b border-border px-5 py-4">
-          <DialogTitle>{msg.detail.title}</DialogTitle>
+          <DialogTitle>{currentData?.result.mode === "question" ? msg.detail.question.title : msg.detail.title}</DialogTitle>
           <DialogDescription className="sr-only">
             {msg.detail.title}
           </DialogDescription>

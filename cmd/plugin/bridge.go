@@ -37,7 +37,7 @@ const (
 )
 
 // Release builds supply the actual GitHub repository via -ldflags.
-var pluginVersion = "0.5.0"
+var pluginVersion = "0.5.1"
 var pluginRepository = "cpa-plugin-codex-sentinel"
 var pluginAuthor = "Codex Sentinel contributors"
 

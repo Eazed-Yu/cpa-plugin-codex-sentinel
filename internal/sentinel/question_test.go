@@ -32,9 +32,9 @@ func TestQuestionManualBoundary(t *testing.T) {
 			t.Fatalf("accepted unsafe submission: %+v", tc)
 		}
 	}
-	snap := Snapshot{Test: opt}
-	if strings.Contains(encode(snap), "private-") {
-		t.Fatal("question or expression leaked into snapshot")
+	snap := Snapshot{Test: opt, Question: &opt.question.spec}
+	if strings.Contains(encode(snap.Test), "private-") {
+		t.Fatal("question leaked into reusable test config")
 	}
 	if err := app.finalize(nil, nil, snap, 0, ""); err != nil {
 		t.Fatal(err)
@@ -60,8 +60,26 @@ func TestQuestionRejectsUnsafeEvidence(t *testing.T) {
 	} {
 		s := Sample{Challenge: q.Prompt, Error: tc.failure}
 		probe.score(&s, tc.answer)
-		if s.Outcome != tc.outcome || s.Challenge != "" || s.Answer != "" || tc.outcome == "" && s.Error == "" {
+		if s.Outcome != tc.outcome || s.Challenge != "" || (s.MatchRange != nil) != (tc.outcome == "rule_match") ||
+			tc.outcome == "" && (s.Error == "" || s.Answer != "") || tc.outcome != "" && s.Answer != tc.answer {
 			t.Fatalf("incorrect evidence or redaction: %+v", tc)
 		}
+	}
+}
+
+func TestQuestionMatchOffsetsAndProgressPrivacy(t *testing.T) {
+	q := questionSpec{Prompt: "private-prompt", Match: "regex", Pattern: `(?i)答案：ok`}
+	probe, err := q.compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := "\u3000🙂 答案：OK\nprivate-answer\n"
+	s := Sample{Kind: "question", Challenge: q.Prompt}
+	probe.score(&s, answer)
+	if s.MatchRange == nil || *s.MatchRange != [2]int{3, 8} || s.Answer != answer {
+		t.Fatal("match must index the original untrimmed answer by code point")
+	}
+	if strings.Contains(encode(metrics(s)), "private-") || strings.Contains(encode(metrics(s)), "match_range") {
+		t.Fatal("question evidence leaked into progress")
 	}
 }

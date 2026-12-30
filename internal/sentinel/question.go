@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -17,10 +18,10 @@ type questionSpec struct {
 }
 
 // Compiled once per manual submission, shared read-only by all its workers.
-// This must never be serialized into the durable job snapshot.
+// Persist the input spec separately, never the executable matcher.
 type questionProbe struct {
-	name, prompt string
-	matcher      *regexp.Regexp
+	spec    questionSpec
+	matcher *regexp.Regexp
 }
 
 var errPattern = errors.New("invalid_pattern")
@@ -53,7 +54,9 @@ func (q *questionSpec) compile() (*questionProbe, error) {
 	if err != nil {
 		return nil, errPattern
 	}
-	return &questionProbe{strings.TrimSpace(q.Name), q.Prompt, re}, nil
+	spec := *q
+	spec.Name = strings.TrimSpace(q.Name)
+	return &questionProbe{spec: spec, matcher: re}, nil
 }
 
 func fitsPattern(tree *syntax.Regexp, budget int) bool {
@@ -77,18 +80,26 @@ func fitsPattern(tree *syntax.Regexp, budget int) bool {
 }
 
 func (q *questionProbe) score(s *Sample, answer string) {
-	// Never store free-form text or score a failed/partial stream.
-	s.Challenge = ""
+	// The prompt is in the job snapshot. Never keep partial or unverified text.
+	s.Challenge, s.Answer, s.MatchRange = "", "", nil
 	if s.Error != "" {
 		return
 	}
-	answer = strings.TrimSpace(answer)
-	if answer == "" {
+	left := strings.TrimLeftFunc(answer, unicode.IsSpace)
+	trimmed := strings.TrimRightFunc(left, unicode.IsSpace)
+	if trimmed == "" {
 		s.Error = "incomplete"
 		return
 	}
+	s.Answer = answer
 	s.Outcome = "rule_miss"
-	if q.matcher.MatchString(answer) {
+	if loc := q.matcher.FindStringIndex(trimmed); loc != nil {
+		// Store Unicode code point offsets into the *original* answer. The UI
+		// must not re-run a Go pattern with JavaScript regex semantics.
+		prefix := len(answer) - len(left)
+		start := utf8.RuneCountInString(answer[:prefix+loc[0]])
+		end := start + utf8.RuneCountInString(trimmed[loc[0]:loc[1]])
+		s.MatchRange = &[2]int{start, end}
 		s.Outcome = "rule_match"
 	}
 }

@@ -354,7 +354,7 @@ func (a *App) detail(id string) (any, error) {
 		snap.Test.Mode = "fingerprint_only"
 	}
 	if r.Mode == "question" {
-		return object{"result": r, "previous": nil, "config": snap.Config, "test": snap.Test, "samples": ss, "candidates": cs}, nil
+		return object{"result": r, "question": snap.Question, "previous": nil, "config": snap.Config, "test": snap.Test, "samples": ss, "candidates": cs}, nil
 	}
 	var prev *Result
 	e = optional(a.db, `SELECT data FROM results WHERE account=? AND json_extract(data,'$.model')=? AND coalesce(json_extract(data,'$.isolated'),0)=? AND rowid < (SELECT rowid FROM results WHERE id=?) AND json_extract(data,'$.verdict') IN ('matched','screened','model_mismatch','family_mismatch','audio_mismatch','version_drift','audio_unsupported') AND json_extract(data,'$.reason')!='outside_audio_baseline' AND (json_extract(data,'$.valid')>0)=? ORDER BY rowid DESC LIMIT 1`, &prev, r.Account, r.Model, r.Isolated, r.ID, r.Valid > 0)

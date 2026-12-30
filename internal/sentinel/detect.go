@@ -121,11 +121,16 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 		if ctx.Err() != nil {
 			r.fail("cancelled")
 		}
+		if opt.Mode == "question" && r.Error != "" {
+			for i := range r.samples {
+				r.samples[i].Answer, r.samples[i].MatchRange, r.samples[i].Outcome = "", nil, "error"
+			}
+		}
 		r.Elapsed = time.Since(start).Milliseconds()
 		r.Time = now()
 	}()
 	if opt.Mode == "question" {
-		r.Preset = opt.question.name
+		r.Preset = opt.question.spec.Name
 		r.Version, r.Threshold = "", 0
 	}
 	if !a.awaitBudget(ctx, t, c.Budget, opt.calls(c)) {
@@ -134,7 +139,7 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 	}
 	defer a.release(t.ID)
 	if opt.Mode == "question" {
-		s := Sample{Kind: "question", Model: opt.Model, Challenge: opt.question.prompt}
+		s := Sample{Kind: "question", Model: opt.Model, Challenge: opt.question.spec.Prompt}
 		t.watch.publish(r, "question", &s)
 		answer, called := a.probe(ctx, t, c, &s)
 		opt.question.score(&s, answer)

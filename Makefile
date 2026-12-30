@@ -10,7 +10,7 @@
 # leaks newer glibc symbols; scripts/package-release.py rejects such a library.
 
 PLUGIN_ID ?= cpa-codex-sentinel
-VERSION ?= 0.5.0
+VERSION ?= 0.5.1
 GOOS ?= linux
 GOARCH ?= amd64
 PLUGIN_PKG ?= ./cmd/plugin

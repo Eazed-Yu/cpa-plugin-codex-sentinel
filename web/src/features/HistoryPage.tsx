@@ -967,7 +967,11 @@ export function HistoryPage() {
                         )}
                       </TableCell>
                       <TableCell>
-                        {r.top ? (
+                        {r.mode === "question" ? (
+                          <Button size="xs" variant="outline" onClick={() => openDetail(r.id)}>
+                            <span className="max-w-48 truncate">{r.preset || msg.labels.mode.question}</span>
+                          </Button>
+                        ) : r.top ? (
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono">{r.top}</span>
                             <ConfidenceBar probability={r.probability} />
@@ -991,7 +995,7 @@ export function HistoryPage() {
                           variant="outline"
                           onClick={() => openDetail(r.id)}
                         >
-                          {msg.app.actions.details}
+                          {r.mode === "question" ? msg.detail.question.view : msg.app.actions.details}
                         </Button>
                       </TableCell>
                     </TableRow>

@@ -106,6 +106,7 @@ type Job struct {
 }
 
 type Snapshot struct {
+	Question         *questionSpec     `json:"question,omitempty"`
 	Sessions         map[string]string `json:"sessions,omitempty"`
 	RetryFingerprint map[string]bool   `json:"retry_fingerprint,omitempty"`
 	Config           Config            `json:"config"`
@@ -160,26 +161,27 @@ type Result struct {
 }
 
 type Sample struct {
-	Round         int    `json:"round,omitempty"`
-	Slot          int    `json:"slot,omitempty"`
-	Attempt       int    `json:"attempt,omitempty"`
-	ExpectedCount int    `json:"expected_count,omitempty"`
-	Numbers       int    `json:"numbers,omitempty"`
-	ReceivedBytes int    `json:"received_bytes,omitempty"`
-	LastEvent     string `json:"last_event,omitempty"`
-	ProgressMS    int64  `json:"progress_ms,omitempty"`
-	StreamError   string `json:"stream_error,omitempty"`
-	Kind          string `json:"kind"`
-	Model         string `json:"model"`
-	Actual        string `json:"actual"`
-	Language      string `json:"language"`
-	Challenge     string `json:"challenge"`
-	Answer        string `json:"answer"`
-	Outcome       string `json:"outcome"`
-	TTFB          int64  `json:"ttfb"`
-	Elapsed       int64  `json:"elapsed"`
-	Tokens        int    `json:"tokens"`
-	Error         string `json:"error"`
+	MatchRange    *[2]int `json:"match_range,omitempty"`
+	Round         int     `json:"round,omitempty"`
+	Slot          int     `json:"slot,omitempty"`
+	Attempt       int     `json:"attempt,omitempty"`
+	ExpectedCount int     `json:"expected_count,omitempty"`
+	Numbers       int     `json:"numbers,omitempty"`
+	ReceivedBytes int     `json:"received_bytes,omitempty"`
+	LastEvent     string  `json:"last_event,omitempty"`
+	ProgressMS    int64   `json:"progress_ms,omitempty"`
+	StreamError   string  `json:"stream_error,omitempty"`
+	Kind          string  `json:"kind"`
+	Model         string  `json:"model"`
+	Actual        string  `json:"actual"`
+	Language      string  `json:"language"`
+	Challenge     string  `json:"challenge"`
+	Answer        string  `json:"answer"`
+	Outcome       string  `json:"outcome"`
+	TTFB          int64   `json:"ttfb"`
+	Elapsed       int64   `json:"elapsed"`
+	Tokens        int     `json:"tokens"`
+	Error         string  `json:"error"`
 }
 
 type Audit struct {

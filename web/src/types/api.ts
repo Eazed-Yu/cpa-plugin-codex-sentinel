@@ -121,6 +121,7 @@ export interface RoundResult {
 }
 
 export interface Sample {
+  match_range?: [number, number]
   kind: string
   model?: string
   actual?: string
@@ -268,6 +269,7 @@ export interface TrendResponse {
 }
 
 export interface DetailResponse {
+  question?: Question | null
   result: Result
   previous: Result | null
   samples: Sample[] | null

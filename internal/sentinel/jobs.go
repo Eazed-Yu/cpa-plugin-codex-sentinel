@@ -91,6 +91,9 @@ func (a *App) startWithRetries(ids []string, test Test, source string, apply boo
 	j := Job{ID: uid(), Mode: test.Mode, Source: source, Status: "running", Started: now(), Total: len(targets), PlanID: plan}
 	b := a.current()
 	snap := Snapshot{Sessions: sessions, RetryFingerprint: retries, Config: c, Test: test, Apply: apply && (source == "plan" || c.AllowManual), IDs: selected, Version: bankVersion(b)}
+	if test.question != nil {
+		snap.Question = &test.question.spec
+	}
 	e = transaction(a.db, func(tx *sql.Tx) error {
 		if _, err := tx.Exec("INSERT INTO jobs VALUES(?,?,?)", j.ID, j.Started, encode(j)); err != nil {
 			return err
