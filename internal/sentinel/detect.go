@@ -124,11 +124,26 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 		r.Elapsed = time.Since(start).Milliseconds()
 		r.Time = now()
 	}()
+	if opt.Mode == "question" {
+		r.Preset = opt.question.name
+		r.Version, r.Threshold = "", 0
+	}
 	if !a.awaitBudget(ctx, t, c.Budget, opt.calls(c)) {
 		r.fail("budget")
 		return
 	}
 	defer a.release(t.ID)
+	if opt.Mode == "question" {
+		s := Sample{Kind: "question", Model: opt.Model, Challenge: opt.question.prompt}
+		t.watch.publish(r, "question", &s)
+		answer, called := a.probe(ctx, t, c, &s)
+		opt.question.score(&s, answer)
+		r.add(s, called)
+		if s.Error == "" {
+			r.Verdict, r.Reason = s.Outcome, s.Outcome
+		}
+		return
+	}
 	var audioFailure string
 	if opt.Mode != "fingerprint_only" {
 		r.Model = opt.AudioModel

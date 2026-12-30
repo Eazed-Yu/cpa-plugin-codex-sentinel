@@ -34,6 +34,8 @@ Isolated probes use the host HTTP transport and the file's current Codex access 
 
 Start with one account and **Record only**. No schedules, notifications, network bank updates or automatic writes are enabled by default. Checks spend real quota. Review the target model and **Model supports audio** in Settings. **Common situations** fills in suggested combinations; nothing applies until you save. New installations check up to four accounts concurrently. The inspection page shows the per-account queue, audio result, live fingerprint counts and scores. Open completed results while the remaining accounts run. Only verified complete responses are scored.
 
+**Manual Q&A**: under Check, select Q&A, enter a prompt (up to 2000 characters) and match the trimmed answer by literal substring, exact text or Go RE2 pattern (up to 256 characters), optionally ignoring case. For “Reply only with OK”, try `^OK[.!]?$`. Empty, incomplete, misrouted or oversized (>16 KiB) responses are not scored. Save named presets as plain text in this browser only. Saving validates the rule without calling a model. History keeps the name, outcome and metrics, not prompts, patterns or answers. Do not use sensitive data. Each run uses one request per account under the normal budget and isolation rules. No schedules, default mode, job retries, health, priority, notification streak or fingerprint trend updates.
+
 Quick uses three fingerprint requests. Smart starts with audio and adds one group of three when needed. Full uses audio and three groups of three. One invalid answer per account can be replaced if the daily budget allows it. Completed groups remain visible after interruption. Partial evidence cannot change priority. Existing plans keep their configured group count. Adaptive mode starts with audio, falls back to fingerprints for unsupported or anomalous audio and rechecks periodically. The distribution is **relative to the reference bank, not a probability of identity or degradation**. Invalid samples, ambiguous routing, cancellation and quota errors never confirm a demotion.
 
 Automatic adjustment requires an explicit policy, a matching policy model and confirmation thresholds. Also set `CODEX_SENTINEL_MANAGEMENT_URL=http://127.0.0.1:8317` (the actual loopback CPA origin without an API suffix) and `CODEX_SENTINEL_MANAGEMENT_KEY`. The authenticated v8 fields API patches priority only. No full credential writes, scheduler registration, disabled writes or changes to business affinity. A missing original priority may be restored as JSON null, which has the same runtime default on the tested host. The host does not support compare-and-swap; avoid concurrent edits. Run **Restore all priorities** and review conflicts before uninstalling. Remove the configuration and shared object after stopping CPA. Retain the database until recovery is verified.
@@ -51,7 +53,7 @@ export PATH="$HOME/.local/bin:$PATH"
 go test ./...
 go test -race ./...
 go vet ./...
-make dist VERSION=0.4.1
+make dist VERSION=0.5.0
 (cd dist && sha256sum -c checksums.txt)
 python3 scripts/host-smoke.py /path/to/CLIProxyAPI dist/cpa-codex-sentinel.so
 ```

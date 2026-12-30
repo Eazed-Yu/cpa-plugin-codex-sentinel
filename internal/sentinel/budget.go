@@ -10,6 +10,9 @@ import (
 // Reserve capacity before the first call. One active inspection per account
 // is guaranteed by start. Only requests actually dispatched debit SQLite.
 func (t Test) calls(c Config) int {
+	if t.Mode == "question" {
+		return 1
+	}
 	n := 0
 	if t.Mode != "fingerprint_only" && slices.Contains(c.AudioModels, t.AudioModel) {
 		n = t.AudioCount

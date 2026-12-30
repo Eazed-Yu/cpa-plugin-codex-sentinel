@@ -93,6 +93,8 @@ const TONE_MAP: Record<LabelKind, Record<string, BadgeTone>> = {
     conflict: "danger",
   },
   verdict: {
+    rule_match: "success",
+    rule_miss: "warning",
     matched: "success",
     screened: "info",
     version_drift: "warning",
@@ -110,6 +112,7 @@ const TONE_MAP: Record<LabelKind, Record<string, BadgeTone>> = {
     full: "violet",
     audio_only: "warning",
     fingerprint_only: "info",
+    question: "violet",
   },
   action: {
     record: "neutral",
@@ -144,6 +147,7 @@ const TONE_MAP: Record<LabelKind, Record<string, BadgeTone>> = {
     unknown: "neutral",
   },
   kind: {
+    question: "violet",
     fingerprint: "info",
     audio: "violet",
     version: "warning",

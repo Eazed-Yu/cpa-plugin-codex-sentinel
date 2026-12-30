@@ -224,6 +224,7 @@ export function normalizeJob(raw: Partial<Job> | null | undefined): Job {
   const src = raw && typeof raw === "object" ? raw : {}
   return {
     id: String(src.id || ""),
+    mode: String(src.mode || ""),
     source: String(src.source || ""),
     status: String(src.status || ""),
     total: int(src.total, 0),
@@ -357,6 +358,8 @@ export function inProgress(r: { reason?: string }): boolean {
 export function fingerprintLabel(
   lang: Lang,
   r: {
+    mode?: string
+    preset?: string
     screened?: boolean
     reason?: string
     verdict?: string
@@ -366,6 +369,7 @@ export function fingerprintLabel(
   }
 ): string {
   const m = getMessages(lang).detail
+  if (r.mode === "question") return r.preset || getMessages(lang).labels.mode.question
   if (isScreened(r)) return m.noFingerprint
   if (r.error === "disagreement") return m.mixedRounds
   if (!r.top) return m.noRanking
@@ -398,6 +402,7 @@ export function testCalls(
   test: TestConfig,
   audioModels: string[]
 ): { audio: number; rounds: number; base: number; max: number } {
+  if (test.mode === "question") return { audio: 0, rounds: 0, base: 1, max: 1 }
   const audio =
     test.mode !== "fingerprint_only" && audioAllowed(audioModels, test.audio_model)
       ? clampInt(test.audio_count, 1, 10, 1)

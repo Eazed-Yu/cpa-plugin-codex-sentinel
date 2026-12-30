@@ -2,7 +2,7 @@ export type TabId = "overview" | "manual" | "schedule" | "history" | "settings"
 export type Lang = "zh-CN" | "en"
 export type ThemeMode = "auto" | "light" | "dark"
 export type ResolvedTheme = "light" | "white" | "dark"
-export type TestMode = "adaptive" | "full" | "audio_only" | "fingerprint_only"
+export type TestMode = "adaptive" | "full" | "audio_only" | "fingerprint_only" | "question"
 export type ActionMode = "record" | "alert" | "auto"
 export type IsolationMode = "off" | "manual" | "all"
 export type PlanScope = "enabled" | "disabled" | "all"
@@ -13,7 +13,16 @@ export type BadgeTone = "neutral" | "success" | "warning" | "danger" | "info" | 
 export type PresetKey = "smart" | "quick" | "full" | "custom"
 export type SensitivityKey = "careful" | "balanced" | "eager" | "custom"
 
+export interface Question {
+  name: string
+  prompt: string
+  match: "contains" | "exact" | "regex"
+  pattern: string
+  ignore_case: boolean
+}
+
 export interface TestConfig {
+  question?: Question
   mode: TestMode
   audio_model: string
   model: string
@@ -135,6 +144,7 @@ export interface Sample {
 }
 
 export interface AccountProgress {
+  preset?: string
   account: string
   isolated?: boolean
   name?: string
@@ -158,6 +168,7 @@ export interface AccountProgress {
 }
 
 export interface Job {
+  mode?: string
   id: string
   source: string
   status: string
@@ -179,6 +190,7 @@ export interface AuditItem {
 }
 
 export interface Result {
+  preset?: string
   id: string
   job: string
   source: string

@@ -23,6 +23,7 @@ import {
   fmtClock,
   int,
   isAccountOwned,
+  modelNameIssue,
   normalizeAccount,
   normalizeAudit,
   normalizeConfig,
@@ -1076,14 +1077,24 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
         toast.error(selected.size ? m.errors.no_available_accounts : m.validation.selectOneToRun)
         return
       }
-      const test = buildTest(options?.test || manualTestRef.current)
-      const issue = validateTest(l, test)
+      const draft = options?.test || manualTestRef.current
+      const isQuestion = draft.mode === "question"
+      const question = isQuestion ? draft.question : undefined
+      if (isQuestion && (!question?.prompt.trim() || !question.pattern.trim())) {
+        toast.error(m.manual.question.required)
+        return
+      }
+      const test = isQuestion
+        ? { mode: draft.mode, model: draft.model.trim(), audio_model: "", audio_count: 0, rounds: 0 }
+        : buildTest(draft)
+      const issue = isQuestion ? modelNameIssue(l, test.model) : validateTest(l, test)
       if (issue) {
         toast.error(issue)
         return
       }
       const isolatedCount = targets.filter((a) => a.disabled).length
       const apply =
+        !isQuestion &&
         isolatedCount < list.length &&
         cfg.allow_manual &&
         (options?.apply === undefined ? manualApplyRef.current : options.apply)
@@ -1095,6 +1106,11 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
       const ok = await confirm({
         title: m.confirm.startTitle,
         message:
+          (question ? fmtMsg(m.manual.question.confirm, {
+            name: question.name.trim() || m.labels.mode.question,
+            model: test.model,
+            prompt: question.prompt.slice(0, 100) + (question.prompt.length > 100 ? "…" : ""),
+          }) : "") +
           fmtMsg(m.confirm.startMsg, { count: list.length, max: maxCalls }) +
           runBudgetNote(l, list.length, test, cfg, requestsTodayRef.current, isolatedCount) +
           (apply ? m.confirm.startApplyNote : ""),
@@ -1106,6 +1122,7 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
         const res = await apiClient.call<{ id?: string }>("run", {
           ids: list,
           test,
+          question,
           apply,
           isolation_keys: Object.fromEntries(
             targets.filter((a) => a.disabled).map((a) => [a.id, a.isolation_key])

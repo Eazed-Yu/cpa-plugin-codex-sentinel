@@ -19,7 +19,12 @@ func (a *App) start(ids []string, test Test, source string, apply bool, plan str
 	return a.startWithRetries(ids, test, source, apply, plan, dueOnly, nil, nil)
 }
 func (a *App) startWithRetries(ids []string, test Test, source string, apply bool, plan string, dueOnly bool, retries map[string]bool, expected map[string]string) (string, error) {
-	if !test.valid() {
+	if test.Mode == "question" {
+		if source != "manual" || plan != "" || apply || retries != nil || test.question == nil || !modelPattern.MatchString(test.Model) {
+			return "", errInput
+		}
+		test.AudioCount, test.Rounds = 0, 0
+	} else if !test.valid() || test.question != nil {
 		return "", errInput
 	}
 	list, e := a.roster()
@@ -83,7 +88,7 @@ func (a *App) startWithRetries(ids []string, test Test, source string, apply boo
 	if len(targets) == 0 {
 		return "", errEmpty
 	}
-	j := Job{ID: uid(), Source: source, Status: "running", Started: now(), Total: len(targets), PlanID: plan}
+	j := Job{ID: uid(), Mode: test.Mode, Source: source, Status: "running", Started: now(), Total: len(targets), PlanID: plan}
 	b := a.current()
 	snap := Snapshot{Sessions: sessions, RetryFingerprint: retries, Config: c, Test: test, Apply: apply && (source == "plan" || c.AllowManual), IDs: selected, Version: bankVersion(b)}
 	e = transaction(a.db, func(tx *sql.Tx) error {
@@ -238,6 +243,11 @@ func (a *App) run(ctx context.Context, j Job, snap Snapshot, b *fingerprint.Bank
 	_, _ = a.db.Exec("UPDATE jobs SET data=? WHERE id=?", encode(j), j.ID)
 }
 func (a *App) finalize(ts []target, batch map[string]evidence, snap Snapshot, total int, invalid string) error {
+	// Even read-only fingerprint checks update health and observation
+	// streaks. A manual question is not identity evidence.
+	if snap.Test.Mode == "question" {
+		return nil
+	}
 	negative := 0
 	valid := 0
 	err := transaction(a.db, func(tx *sql.Tx) error {
@@ -351,7 +361,7 @@ func retryFingerprint(test Test, r Result) bool {
 
 func (a *App) retry(id string) (string, error) {
 	var job Job
-	if one(a.db, "SELECT data FROM jobs WHERE id=?", &job, id) != nil || job.Status == "running" {
+	if one(a.db, "SELECT data FROM jobs WHERE id=?", &job, id) != nil || job.Status == "running" || job.Mode == "question" {
 		return "", errInput
 	}
 	var s Snapshot

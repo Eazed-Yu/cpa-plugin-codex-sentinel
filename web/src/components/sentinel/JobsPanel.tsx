@@ -42,7 +42,7 @@ import { checkError, fmtMsg, labelOf } from "@/lib/i18n"
 import type { AccountProgress, BadgeTone, Job, Sample } from "@/types/api"
 
 function isActiveAccount(p: AccountProgress): boolean {
-  return ["audio", "fingerprint", "scoring"].includes(p.stage)
+  return ["audio", "fingerprint", "scoring", "question"].includes(p.stage)
 }
 
 function LiveSlotTile({
@@ -199,6 +199,9 @@ function LiveSlotTile({
 function StagePills({ p, showPrints }: { p: AccountProgress; showPrints: boolean }) {
   const { lang, msg } = useSentinel()
   const samples = arr(p.samples)
+  if (p.mode === "question") {
+    return <Badge variant="neutral">{p.preset || msg.labels.mode.question}</Badge>
+  }
   const audioSamples = samples.filter((s) => s.kind === "audio")
   const hasAudio =
     p.mode !== "fingerprint_only" && (p.stage === "audio" || Boolean(p.audio) || audioSamples.length > 0)
@@ -423,7 +426,7 @@ function JobRow({ job }: { job: Job }) {
   const done = Math.min(total, Math.max(0, num(job.done)))
   const running = job.status === "running"
   const canRetry =
-    !running &&
+    job.mode !== "question" && !running &&
     (job.failed + job.skipped > 0 ||
       ["partial", "failed", "interrupted"].includes(job.status))
   const isBusy = Boolean(busy[`job:${job.id}`])

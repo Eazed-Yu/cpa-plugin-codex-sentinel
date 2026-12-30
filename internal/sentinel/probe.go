@@ -133,6 +133,9 @@ func diagnosticBody(s Sample) []byte {
 		parts = append(parts, map[string]string{"type": "input_audio", "audio_url": "data:audio/wav;base64," + wav(s.Challenge)})
 	}
 	body := map[string]any{"model": s.Model, "stream": true, "store": false, "instructions": "Follow the user request exactly. Do not use tools.", "input": []any{map[string]any{"role": "user", "content": parts}}}
+	if s.Kind == "question" {
+		body["max_output_tokens"] = 2048
+	}
 	if s.Kind == "fingerprint" {
 		// Allow room for reasoning and separators around the 292–332 numbers.
 		body["max_output_tokens"] = 2048

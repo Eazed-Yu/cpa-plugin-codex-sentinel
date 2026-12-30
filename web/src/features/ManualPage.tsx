@@ -125,10 +125,12 @@ export function ManualPage() {
   }, [accounts, manualSelection, query, statusFilter, subscriptionFilter])
 
   const handleTestChange = (next: EditableTest) => {
+    if (next.mode === "question") setManualApply(false)
     setDraftTest(next)
     setManualTestTouched(true)
     setManualTest({
       mode: next.mode,
+      question: next.question,
       audio_model: next.audio_model,
       model: next.model,
       audio_count: next.audio_count === "" ? 1 : Number(next.audio_count),
@@ -239,7 +241,7 @@ export function ManualPage() {
             )}
             {callsSummary.base > 0 && (
               <Badge variant="neutral" className="font-mono">
-                {callsSummary.base}–{callsSummary.max}
+                {callsSummary.base === callsSummary.max ? callsSummary.base : `${callsSummary.base}–${callsSummary.max}`}
               </Badge>
             )}
           </>
@@ -270,7 +272,7 @@ export function ManualPage() {
             onForceCustomChange={setForceCustom}
             onChange={handleTestChange}
           />
-          {config.allow_manual && (
+          {config.allow_manual && manualTest.mode !== "question" && (
             <FieldGroup>
               <Field orientation="horizontal" data-disabled={isolatedOnly || undefined}>
                 <Checkbox

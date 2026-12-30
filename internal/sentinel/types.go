@@ -1,6 +1,7 @@
 package sentinel
 
 type Test struct {
+	question   *questionProbe
 	Mode       string `json:"mode"`
 	AudioModel string `json:"audio_model"`
 	Model      string `json:"model"`
@@ -90,6 +91,7 @@ type Ownership struct {
 }
 
 type Job struct {
+	Mode     string            `json:"mode,omitempty"`
 	Progress []accountProgress `json:"progress,omitempty"`
 	Skipped  int               `json:"skipped"`
 	ID       string            `json:"id"`
@@ -124,6 +126,7 @@ type Round struct {
 }
 
 type Result struct {
+	Preset         string  `json:"preset,omitempty"`
 	Isolated       bool    `json:"isolated,omitempty"`
 	PlannedRounds  int     `json:"planned_rounds,omitempty"`
 	Rounds         []Round `json:"rounds,omitempty"`

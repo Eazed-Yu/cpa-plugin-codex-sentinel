@@ -1,6 +1,7 @@
 import * as React from "react"
 import {
   LayersIcon,
+  RegexIcon,
   SlidersHorizontalIcon,
   SparklesIcon,
   ZapIcon,
@@ -24,14 +25,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { QuestionFields, emptyQuestion } from "@/components/sentinel/QuestionFields"
 import { HelpTip, TipWrapper } from "@/components/sentinel/HelpTip"
 import { ToneBadge } from "@/components/sentinel/StatusBadge"
 import { useSentinel } from "@/context/sentinel-context"
 import { testCalls, testPreset, uniqueValues } from "@/lib/format"
+import { cn } from "@/lib/utils"
 import { MODES, PRESET_ORDER, TEST_PRESETS, fmtMsg } from "@/lib/i18n"
 import type { PresetKey, TestConfig, TestMode } from "@/types/api"
 
 export interface EditableTest {
+  question?: TestConfig["question"]
   mode: TestMode
   audio_model: string
   model: string
@@ -39,7 +43,9 @@ export interface EditableTest {
   rounds: number | ""
 }
 
-const PRESET_ICONS: Record<PresetKey, React.ComponentType<{ className?: string }>> = {
+type SetupPreset = PresetKey | "question"
+const PRESET_ICONS: Record<SetupPreset, React.ComponentType<{ className?: string }>> = {
+  question: RegexIcon,
   smart: SparklesIcon,
   quick: ZapIcon,
   full: LayersIcon,
@@ -75,7 +81,9 @@ export function TestSetupFields({
     rounds: value.rounds === "" ? 1 : Number(value.rounds),
   }
 
-  const activePreset: PresetKey = forceCustom ? "custom" : testPreset(normalizedForPreset)
+  const presets: SetupPreset[] = scope === "manual" ? [...PRESET_ORDER, "question"] : PRESET_ORDER
+  const isQuestion = scope === "manual" && value.mode === "question"
+  const activePreset = isQuestion ? "question" : forceCustom ? "custom" : testPreset(normalizedForPreset)
   const isCustom = activePreset === "custom"
 
   const bankSuggestions = React.useMemo(() => uniqueValues(models), [models])
@@ -85,8 +93,14 @@ export function TestSetupFields({
   )
 
   const handlePresetChange = (nextPreset: string) => {
+    if (nextPreset === "question" && scope === "manual") {
+      onForceCustomChange(false)
+      onChange({ ...value, mode: "question", question: value.question ?? emptyQuestion }, "preset")
+      return
+    }
     if (nextPreset === "custom") {
       onForceCustomChange(true)
+      if (isQuestion) onChange({ ...value, mode: "fingerprint_only" }, "preset")
       return
     }
     const patch = TEST_PRESETS[nextPreset as Exclude<PresetKey, "custom">]
@@ -110,7 +124,7 @@ export function TestSetupFields({
   const idPrefix = `${scope}-`
   const modelListId = `dl-models-${scope}`
   const audioListId = `dl-audio-${scope}`
-  const showAudioModel = isCustom || value.model !== value.audio_model
+  const showAudioModel = !isQuestion && (isCustom || value.model !== value.audio_model)
 
   const cost = testCalls(normalizedForPreset, audioModels)
   const remaining = Math.max(0, budgetLimit - requestsToday)
@@ -122,9 +136,9 @@ export function TestSetupFields({
         value={activePreset}
         onValueChange={handlePresetChange}
         aria-label={msg.manual.methodTitle}
-        className="grid grid-cols-2 gap-2 lg:grid-cols-4"
+        className={cn("grid grid-cols-2 gap-2", scope === "manual" ? "lg:grid-cols-5" : "lg:grid-cols-4")}
       >
-        {PRESET_ORDER.map((preset) => {
+        {presets.map((preset) => {
           const Icon = PRESET_ICONS[preset]
           const meta = msg.manual.preset[preset]
           const itemId = `${idPrefix}preset-${preset}`
@@ -282,6 +296,13 @@ export function TestSetupFields({
           </Field>
         )}
       </div>
+
+      {isQuestion && (
+        <QuestionFields
+          value={value.question ?? emptyQuestion}
+          onChange={(question) => onChange({ ...value, question }, "question")}
+        />
+      )}
 
       {/* Visual cost & quota tag strip (replaces verbose prose) */}
       <div className="flex flex-wrap items-center gap-1.5" aria-live="polite">

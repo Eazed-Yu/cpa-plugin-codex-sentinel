@@ -301,6 +301,9 @@ func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start t
 		if code := p.feed(c.Payload, c.Done, s); code != "" {
 			return p.failure(s, code)
 		}
+		if s.Kind == "question" && len(p.text()) > 16<<10 {
+			return p.failure(s, "response_too_large")
+		}
 		if s.Kind == "fingerprint" && previous != p.text() {
 			// Bound repeated parsing even if the upstream ignores max_output_tokens.
 			if len(p.text()) > maxFingerprintText {

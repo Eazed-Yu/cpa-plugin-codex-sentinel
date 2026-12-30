@@ -143,7 +143,7 @@ function SampleCard({
         ) : outcome === "invalid" ? (
           <ToneBadge text={msg.labels.flags.invalid} tone="warning" dot />
         ) : outcome ? (
-          <EnumBadge kind="audio" value={outcome} dot />
+          <EnumBadge kind={kind === "question" ? "verdict" : "audio"} value={outcome} dot />
         ) : null}
       </div>
 
@@ -416,7 +416,7 @@ function DetailBody({ data }: { data: DetailResponse }) {
           <ArrowRightIcon className="mt-3.5 size-3.5 text-muted-foreground" />
           <div className="flex flex-col gap-0.5">
             <span className="text-[10.5px] text-muted-foreground">
-              {msg.detail.fingerprint}
+              {result.mode === "question" ? msg.manual.question.name : msg.detail.fingerprint}
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <Badge
@@ -646,12 +646,16 @@ function DetailBody({ data }: { data: DetailResponse }) {
             <KV label={msg.detail.method}>
               {result.mode ? <EnumBadge kind="mode" value={result.mode} /> : null}
             </KV>
-            <KV label={msg.detail.validAnswers}>
-              <span className="font-mono">{String(result.valid ?? 0)}</span>
-            </KV>
-            <KV label={msg.detail.threshold}>
-              <span className="font-mono">{fmtPercent(result.threshold)}</span>
-            </KV>
+            {result.mode !== "question" && (
+              <>
+                <KV label={msg.detail.validAnswers}>
+                  <span className="font-mono">{String(result.valid ?? 0)}</span>
+                </KV>
+                <KV label={msg.detail.threshold}>
+                  <span className="font-mono">{fmtPercent(result.threshold)}</span>
+                </KV>
+              </>
+            )}
             <KV label="Tokens">
               <span className="font-mono">{fmtCount(lang, result.tokens)}</span>
             </KV>

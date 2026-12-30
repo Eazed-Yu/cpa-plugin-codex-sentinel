@@ -22,6 +22,7 @@ type command struct {
 	IsolationKeys                 map[string]string `json:"isolation_keys"`
 	Apply                         bool
 	Test                          Test
+	Question                      *questionSpec
 	Config                        Config
 	Plan                          Plan
 	From, To                      int64
@@ -54,7 +55,13 @@ func (a *App) Handle(method string, body []byte) (int, string, []byte) {
 var safeError = modelPattern
 
 func (a *App) command(q command) (any, error) {
+	if q.Question != nil && q.Op != "run" && q.Op != "validate_question" {
+		return nil, errInput
+	}
 	switch q.Op {
+	case "validate_question":
+		_, err := q.Question.compile()
+		return nil, err
 	case "state":
 		return a.state()
 	case "licenses":
@@ -72,6 +79,13 @@ func (a *App) command(q command) (any, error) {
 	case "observe":
 		return nil, a.observe(q.Account, q.ID, q.Apply)
 	case "run":
+		if q.Test.Mode == "question" || q.Question != nil {
+			probe, err := q.Question.compile()
+			if err != nil {
+				return nil, err
+			}
+			q.Test.question = probe
+		}
 		id, e := a.startWithRetries(q.IDs, q.Test, "manual", q.Apply, "", false, nil, q.IsolationKeys)
 		return object{"id": id}, e
 	case "retry":
@@ -311,6 +325,7 @@ func (a *App) history(q command) (any, error) {
 		args = append(args, q.Job)
 	}
 	if q.Op == "trend" {
+		where += " AND coalesce(json_extract(data,'$.mode'),'') != 'question'"
 		rows, e := many[map[string]int64](a.db, `SELECT json_object('time',time/3600*3600,'total',count(*),'matched',sum(json_extract(data,'$.verdict')='matched' AND json_extract(data,'$.valid')>0),'bad',sum(json_extract(data,'$.verdict') IN ('family_mismatch','model_mismatch','audio_mismatch','version_drift')))`+where+" GROUP BY time/3600 ORDER BY time/3600", args...)
 		return object{"rows": rows}, e
 	}
@@ -337,6 +352,9 @@ func (a *App) detail(id string) (any, error) {
 	}
 	if snap.RetryFingerprint[r.Account] {
 		snap.Test.Mode = "fingerprint_only"
+	}
+	if r.Mode == "question" {
+		return object{"result": r, "previous": nil, "config": snap.Config, "test": snap.Test, "samples": ss, "candidates": cs}, nil
 	}
 	var prev *Result
 	e = optional(a.db, `SELECT data FROM results WHERE account=? AND json_extract(data,'$.model')=? AND coalesce(json_extract(data,'$.isolated'),0)=? AND rowid < (SELECT rowid FROM results WHERE id=?) AND json_extract(data,'$.verdict') IN ('matched','screened','model_mismatch','family_mismatch','audio_mismatch','version_drift','audio_unsupported') AND json_extract(data,'$.reason')!='outside_audio_baseline' AND (json_extract(data,'$.valid')>0)=? ORDER BY rowid DESC LIMIT 1`, &prev, r.Account, r.Model, r.Isolated, r.ID, r.Valid > 0)
