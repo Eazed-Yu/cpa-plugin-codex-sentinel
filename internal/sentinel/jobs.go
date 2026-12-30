@@ -16,9 +16,9 @@ var errBusy = errors.New("already_running")
 var errInput = errors.New("invalid_input")
 
 func (a *App) start(ids []string, test Test, source string, apply bool, plan string, dueOnly bool) (string, error) {
-	return a.startWithRetries(ids, test, source, apply, plan, dueOnly, nil)
+	return a.startWithRetries(ids, test, source, apply, plan, dueOnly, nil, nil)
 }
-func (a *App) startWithRetries(ids []string, test Test, source string, apply bool, plan string, dueOnly bool, retries map[string]bool) (string, error) {
+func (a *App) startWithRetries(ids []string, test Test, source string, apply bool, plan string, dueOnly bool, retries map[string]bool, expected map[string]string) (string, error) {
 	if !test.valid() {
 		return "", errInput
 	}
@@ -61,9 +61,11 @@ func (a *App) startWithRetries(ids []string, test Test, source string, apply boo
 	ids = slices.Compact(ids)
 	targets := []target{}
 	var selected []string
+	sessions := map[string]string{}
 	for _, id := range ids {
 		t, ok := list[id]
-		if !ok || c.SkipDisabled && t.Disabled || c.SkipCooling && t.Cooling {
+		t.plan = plan
+		if !ok || !eligible(c, t) || !sameRoute(t, source, expected[id]) {
 			continue
 		}
 		if a.busy[id] != "" || a.opening[id] {
@@ -71,6 +73,9 @@ func (a *App) startWithRetries(ids []string, test Test, source string, apply boo
 				return "", errBusy
 			}
 			continue
+		}
+		if t.Disabled {
+			sessions[id] = t.session
 		}
 		targets = append(targets, t)
 		selected = append(selected, id)
@@ -80,7 +85,7 @@ func (a *App) startWithRetries(ids []string, test Test, source string, apply boo
 	}
 	j := Job{ID: uid(), Source: source, Status: "running", Started: now(), Total: len(targets), PlanID: plan}
 	b := a.current()
-	snap := Snapshot{RetryFingerprint: retries, Config: c, Test: test, Apply: apply && (source == "plan" || c.AllowManual), IDs: selected, Version: bankVersion(b)}
+	snap := Snapshot{Sessions: sessions, RetryFingerprint: retries, Config: c, Test: test, Apply: apply && (source == "plan" || c.AllowManual), IDs: selected, Version: bankVersion(b)}
 	e = transaction(a.db, func(tx *sql.Tx) error {
 		if _, err := tx.Exec("INSERT INTO jobs VALUES(?,?,?)", j.ID, j.Started, encode(j)); err != nil {
 			return err
@@ -159,7 +164,7 @@ func (a *App) run(ctx context.Context, j Job, snap Snapshot, b *fingerprint.Bank
 				if !a.slot(ctx) {
 					return
 				}
-				r := a.inspect(ctx, t, initial, snap, b)
+				r := a.inspectTarget(ctx, t, initial, snap, b)
 				a.mu.Lock()
 				a.slots--
 				a.mu.Unlock()
@@ -244,6 +249,16 @@ func (a *App) finalize(ts []target, batch map[string]evidence, snap Snapshot, to
 			if invalid != "" {
 				r.fail(invalid)
 			}
+			if t.Disabled || r.Isolated {
+				if err := finalizeObservation(tx, t, &r, snap); err != nil {
+					return err
+				}
+				batch[t.ID] = r
+				if _, err := tx.Exec("UPDATE results SET data=? WHERE id=?", encode(r.Result), r.ID); err != nil {
+					return err
+				}
+				continue
+			}
 			if e := optional(tx, "SELECT data FROM health WHERE id=?", &t.Health, t.ID); e != nil {
 				return e
 			}
@@ -284,7 +299,7 @@ func (a *App) finalize(ts []target, batch map[string]evidence, snap Snapshot, to
 	}
 	for _, t := range ts {
 		r, ok := batch[t.ID]
-		if !ok {
+		if !ok || t.Disabled || r.Isolated {
 			continue
 		}
 		p := a.adjust(t, r, total)
@@ -361,5 +376,5 @@ func (a *App) retry(id string) (string, error) {
 		done[r.Account] = !r.Partial && r.Error == "" && r.Verdict != "inconclusive" && r.Verdict != "unknown_model"
 	}
 	ids := slices.DeleteFunc(s.IDs, func(id string) bool { return done[id] })
-	return a.startWithRetries(ids, s.Test, "retry", false, "", false, retryFP)
+	return a.startWithRetries(ids, s.Test, "retry", false, "", false, retryFP, s.Sessions)
 }

@@ -10,6 +10,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import { Spinner } from "@/components/ui/spinner"
 import {
   Table,
   TableBody,
@@ -20,25 +21,28 @@ import {
 } from "@/components/ui/table"
 import { HelpTip, TipWrapper } from "@/components/sentinel/HelpTip"
 import {
+  AccountResultBadge,
   EnumBadge,
   PriorityChip,
-  ResultValueBadge,
   ToneBadge,
   type HoverDetailRow,
 } from "@/components/sentinel/StatusBadge"
 import { useSentinel } from "@/context/sentinel-context"
-import { accountNameText, fmtTime, isAccountOwned } from "@/lib/format"
+import { accountNameText, canCheckAccount, fmtTime, isAccountOwned } from "@/lib/format"
 import { fmtMsg } from "@/lib/i18n"
 import type { Account } from "@/types/api"
 
 export function AccountStatusBadges({
   account,
   interactive = true,
+  showObservationAction = false,
 }: {
   account: Account
   interactive?: boolean
+  showObservationAction?: boolean
 }) {
-  const { lang, msg, openHistoryWith } = useSentinel()
+  const { lang, msg, busy, toggleObservation, openHistoryWith } = useSentinel()
+  const observingBusy = Boolean(busy[`observe:${account.id}`])
 
   const healthDetails: HoverDetailRow[] = []
   if (account.bad > 0) {
@@ -99,7 +103,29 @@ export function AccountStatusBadges({
         />
       )}
       {account.disabled && (
-        <ToneBadge text={msg.labels.flags.disabled} tone="neutral" />
+        <>
+          <ToneBadge text={msg.labels.flags.disabled} tone="neutral" />
+          <ToneBadge
+            text={account.observing ? msg.isolation.observing : msg.isolation.resting}
+            tone={account.observing ? "info" : "neutral"}
+            help={account.observing ? msg.isolation.requirements : msg.isolation.restingTip}
+          />
+          {showObservationAction && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={!account.isolation_key || observingBusy}
+                onClick={() => void toggleObservation(account)}
+              >
+                {observingBusy && <Spinner data-icon="inline-start" />}
+                {account.observing ? msg.isolation.leave : msg.isolation.join}
+              </Button>
+              {!account.isolation_key && <HelpTip text={msg.isolation.missingKey} />}
+            </>
+          )}
+        </>
       )}
       {account.cooling && (
         <ToneBadge text={msg.labels.flags.cooling} tone="warning" />
@@ -125,6 +151,7 @@ export function AccountTable({
 }: AccountTableProps) {
   const {
     msg,
+    config,
     canPatch,
     busy,
     openAccountDrawer,
@@ -195,6 +222,7 @@ export function AccountTable({
             {accounts.map((account) => {
               const selected = Boolean(isManual && selectedIds?.has(account.id))
               const name = accountNameText(account)
+              const eligible = canCheckAccount(account, config)
 
               return (
                 <TableRow
@@ -206,6 +234,7 @@ export function AccountTable({
                     <TableCell className="w-10 pl-4">
                       <Checkbox
                         checked={selected}
+                        disabled={!eligible}
                         aria-label={name}
                         onCheckedChange={(checked) =>
                           onToggleSelect?.(account.id, checked === true)
@@ -234,11 +263,11 @@ export function AccountTable({
                     </div>
                   </TableCell>
                   <TableCell className="whitespace-normal">
-                    <AccountStatusBadges account={account} />
+                    <AccountStatusBadges account={account} showObservationAction={isManual} />
                   </TableCell>
                   <TableCell>
-                    <ResultValueBadge
-                      value={account.last_result}
+                    <AccountResultBadge
+                      account={account}
                       onClick={() => openHistoryWith({ account: account.id })}
                     />
                   </TableCell>
@@ -255,7 +284,7 @@ export function AccountTable({
                           <Button
                             size="xs"
                             variant="outline"
-                            disabled={Boolean(busy.run)}
+                            disabled={!eligible || Boolean(busy.run)}
                             onClick={() => void runTest([account.id])}
                           >
                             <PlayIcon data-icon="inline-start" />
@@ -299,6 +328,7 @@ export function AccountTable({
         {accounts.map((account) => {
           const selected = Boolean(isManual && selectedIds?.has(account.id))
           const name = accountNameText(account)
+          const eligible = canCheckAccount(account, config)
 
           return (
             <div
@@ -312,6 +342,7 @@ export function AccountTable({
                 <div className="pt-0.5">
                   <Checkbox
                     checked={selected}
+                    disabled={!eligible}
                     aria-label={name}
                     onCheckedChange={(checked) =>
                       onToggleSelect?.(account.id, checked === true)
@@ -343,11 +374,11 @@ export function AccountTable({
                   />
                 </div>
 
-                <AccountStatusBadges account={account} />
+                <AccountStatusBadges account={account} showObservationAction={isManual} />
 
                 <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <ResultValueBadge
-                    value={account.last_result}
+                  <AccountResultBadge
+                    account={account}
                     onClick={() => openHistoryWith({ account: account.id })}
                   />
                   <div className="flex items-center gap-1">
@@ -355,7 +386,7 @@ export function AccountTable({
                       <Button
                         size="xs"
                         variant="outline"
-                        disabled={Boolean(busy.run)}
+                        disabled={!eligible || Boolean(busy.run)}
                         onClick={() => void runTest([account.id])}
                       >
                         {msg.accounts.check}

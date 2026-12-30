@@ -4,6 +4,8 @@ export type ThemeMode = "auto" | "light" | "dark"
 export type ResolvedTheme = "light" | "white" | "dark"
 export type TestMode = "adaptive" | "full" | "audio_only" | "fingerprint_only"
 export type ActionMode = "record" | "alert" | "auto"
+export type IsolationMode = "off" | "manual" | "all"
+export type PlanScope = "enabled" | "disabled" | "all"
 export type MissedPolicy = "skip" | "once"
 export type NotifyChannel = "webhook" | "bark" | "telegram"
 export type FeedKind = "audit" | "updates" | "notifications"
@@ -25,6 +27,7 @@ export interface Config {
   budget: number
   timeout: number
   period: number
+  isolation: IsolationMode
   skip_disabled: boolean
   skip_cooling: boolean
   on_start: boolean
@@ -59,6 +62,9 @@ export interface Account {
   priority: number
   priority_present?: boolean
   disabled: boolean
+  observing: boolean
+  isolation_key: string
+  isolated_result: string
   cooling: boolean
   health: string
   route: string
@@ -82,6 +88,7 @@ export interface Plan {
   id: string
   name: string
   enabled: boolean
+  scope: PlanScope
   test: TestConfig
   include: string[]
   exclude: string[]
@@ -129,6 +136,7 @@ export interface Sample {
 
 export interface AccountProgress {
   account: string
+  isolated?: boolean
   name?: string
   stage: string
   mode?: string
@@ -174,6 +182,7 @@ export interface Result {
   id: string
   job: string
   source: string
+  isolated?: boolean
   account: string
   name: string
   time: number

@@ -7,9 +7,11 @@ import {
   UsersIcon,
 } from "lucide-react"
 
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import {
   InputGroup,
   InputGroupAddon,
@@ -35,6 +37,7 @@ import {
 } from "@/components/sentinel/TestSetupFields"
 import { useSentinel } from "@/context/sentinel-context"
 import {
+  canCheckAccount,
   isFlagged,
   matchesAccountQuery,
   testCalls,
@@ -53,6 +56,7 @@ export function ManualPage() {
     busy,
     parallelLocked,
     changeConcurrency,
+    openSettingsSection,
     manualPreset,
     manualTest,
     setManualTest,
@@ -135,13 +139,7 @@ export function ManualPage() {
     setManualSelection((prev) => {
       const next = new Set(prev)
       for (const account of filteredAccounts) {
-        if (
-          (account.disabled && config.skip_disabled) ||
-          (account.cooling && config.skip_cooling)
-        ) {
-          continue
-        }
-        next.add(account.id)
+        if (canCheckAccount(account, config)) next.add(account.id)
       }
       return next
     })
@@ -152,6 +150,8 @@ export function ManualPage() {
   }
 
   const selectedCount = manualSelection.size
+  const isolatedCount = accounts.filter((a) => a.disabled && manualSelection.has(a.id)).length
+  const isolatedOnly = selectedCount > 0 && selectedCount === isolatedCount
   const countText =
     filteredAccounts.length === accounts.length
       ? String(filteredAccounts.length)
@@ -261,13 +261,17 @@ export function ManualPage() {
             onChange={handleTestChange}
           />
           {config.allow_manual && (
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-              <Checkbox
-                checked={manualApply}
-                onCheckedChange={(v) => setManualApply(v === true)}
-              />
-              <span>{msg.manual.countTowardStatus}</span>
-            </label>
+            <FieldGroup>
+              <Field orientation="horizontal" data-disabled={isolatedOnly || undefined}>
+                <Checkbox
+                  id="manual-apply"
+                  disabled={isolatedOnly}
+                  checked={!isolatedOnly && manualApply}
+                  onCheckedChange={(v) => setManualApply(v === true)}
+                />
+                <FieldLabel htmlFor="manual-apply">{msg.manual.countTowardStatus}</FieldLabel>
+              </Field>
+            </FieldGroup>
           )}
         </div>
       </CollapsibleCard>
@@ -288,6 +292,16 @@ export function ManualPage() {
                   label: msg.manual.filters.selected,
                   n: selectedCount,
                 })}
+              </Badge>
+            )}
+            {isolatedCount > 0 && (
+              <Badge variant="violet">
+                {fmtMsg(msg.manual.isolatedCount, { count: isolatedCount })}
+              </Badge>
+            )}
+            {selectedCount > 0 && callsSummary.max > 0 && (
+              <Badge variant="neutral">
+                {fmtMsg(msg.manual.maxCalls, { max: selectedCount * callsSummary.max })}
               </Badge>
             )}
           </>
@@ -385,6 +399,26 @@ export function ManualPage() {
           </Select>
         </div>
 
+        {accounts.some((a) => a.disabled) && (
+          <div className="px-4 py-2.5">
+            <Alert variant="info">
+              <AlertTitle className="flex flex-wrap items-center justify-between gap-2">
+                <span>{msg.isolation.title} · {msg.isolation.modes[config.isolation]}</span>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => openSettingsSection("defaultCheck")}
+                >
+                  {msg.app.tabs.settings}
+                </Button>
+              </AlertTitle>
+              <AlertDescription>
+                {msg.isolation.restingTip} {msg.isolation.requirements}
+                {isolatedCount > 0 && manualTest.mode === "adaptive" && msg.confirm.isolatedAdaptive}
+              </AlertDescription>
+            </Alert>
+          </div>
+        )}
         <AccountTable
           mode="manual"
           accounts={filteredAccounts}

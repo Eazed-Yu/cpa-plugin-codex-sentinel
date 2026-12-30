@@ -20,7 +20,7 @@ import {
   toDate,
 } from "@/lib/format"
 import { checkError, labelOf, tipOf, toneOf, type LabelKind } from "@/lib/i18n"
-import type { BadgeTone } from "@/types/api"
+import type { Account, BadgeTone, Result } from "@/types/api"
 
 const DOT_CLASS: Record<BadgeTone, string> = {
   neutral: "bg-muted-foreground/70",
@@ -168,22 +168,28 @@ export function EnumBadge({
   )
 }
 
-export function ResultBadge({
-  result,
-  onClick,
-}: {
-  result: {
-    screened?: boolean
-    reason?: string
-    verdict?: string
-    error?: string
-    partial?: boolean
-    top?: string
-    model?: string
-    probability?: number
-  }
+interface ResultBadgeProps {
+  result: Partial<Result>
   onClick?: () => void
-}) {
+}
+
+export function ResultBadge(props: ResultBadgeProps) {
+  const { msg } = useSentinel()
+  if (!props.result.isolated) return <VerdictBadge {...props} />
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <VerdictBadge {...props} />
+      <ToneBadge
+        text={msg.isolation.badge}
+        tone="violet"
+        help={msg.isolation.resultTip}
+        onClick={props.onClick}
+      />
+    </span>
+  )
+}
+
+function VerdictBadge({ result, onClick }: ResultBadgeProps) {
   const { lang, msg } = useSentinel()
   const actionHint = onClick ? msg.app.actions.clickToDetail : undefined
 
@@ -259,6 +265,35 @@ export function ResultBadge({
       actionHint={actionHint}
       onClick={onClick}
     />
+  )
+}
+
+export function AccountResultBadge({
+  account,
+  onClick,
+}: {
+  account: Account
+  onClick: () => void
+}) {
+  const { msg } = useSentinel()
+  if (!account.disabled || !account.observing) {
+    return <ResultValueBadge value={account.last_result} onClick={onClick} />
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {account.isolated_result ? (
+        <EnumBadge
+          kind="verdict"
+          value={account.isolated_result}
+          dot
+          actionHint={msg.app.actions.clickToHistory}
+          onClick={onClick}
+        />
+      ) : (
+        <span className="text-muted-foreground">{msg.isolation.noResult}</span>
+      )}
+      <ToneBadge text={msg.isolation.badge} tone="violet" help={msg.isolation.resultTip} />
+    </span>
   )
 }
 

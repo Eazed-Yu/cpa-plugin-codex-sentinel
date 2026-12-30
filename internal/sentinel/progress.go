@@ -133,7 +133,7 @@ func (b *progressBook) begin(id string, targets []target, snap Snapshot) {
 		if snap.RetryFingerprint[t.ID] {
 			mode = "fingerprint_only"
 		}
-		r := Result{Account: t.ID, Name: t.Name, Mode: mode, PlannedRounds: snap.Test.Rounds}
+		r := Result{Isolated: t.Disabled, Account: t.ID, Name: t.Name, Mode: mode, PlannedRounds: snap.Test.Rounds}
 		rows[i] = &tracker{state: accountProgress{Result: r, Stage: "queued"}}
 		targets[i].watch = rows[i]
 	}

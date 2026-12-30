@@ -18,6 +18,7 @@ import {
   accountNameText,
   arr,
   buildTest,
+  canCheckAccount,
   clone,
   fmtClock,
   int,
@@ -29,6 +30,7 @@ import {
   normalizePlan,
   normalizeTest,
   num,
+  planAccounts,
   runBudgetNote,
   testCalls,
   uniqueValues,
@@ -194,6 +196,7 @@ interface SentinelContextValue {
 
   // Commands
   changeConcurrency: (limit: number) => Promise<void>
+  toggleObservation: (account: Account) => Promise<void>
   runTest: (ids: string[], options?: { test?: TestConfig; apply?: boolean }) => Promise<void>
   cancelJob: (id: string) => Promise<void>
   retryJob: (id: string) => Promise<void>
@@ -562,7 +565,9 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
     setRequestsToday(Number(data.requests_today || 0))
     setUpdatedAt(fmtClock(langRef.current, Math.floor(Date.now() / 1000)))
 
-    const idSet = new Set(nextAccounts.map((a) => a.id))
+    const idSet = new Set(
+      nextAccounts.filter((a) => canCheckAccount(a, nextConfig)).map((a) => a.id)
+    )
     setManualSelection((prev) => {
       let pruned = false
       for (const id of prev) {
@@ -1021,14 +1026,45 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
     [loadOverview, loadState, scheduleNextJobsPoll]
   )
 
+  const toggleObservation = React.useCallback(
+    async (account: Account) => {
+      if (!account.disabled || !account.isolation_key) return
+      const m = getMessages(langRef.current)
+      const apply = !account.observing
+      if (apply) {
+        const ok = await confirm({
+          title: m.isolation.join,
+          message: fmtMsg(m.isolation.joinConfirm, { name: accountNameText(account) }),
+          confirmLabel: m.isolation.join,
+        })
+        if (!ok) return
+      }
+      await runAction(`observe:${account.id}`, async () => {
+        const res = await apiClient.call<{ ok: boolean }>("observe", {
+          account: account.id,
+          id: account.isolation_key,
+          apply,
+        })
+        if (res.ok !== true) throw new Error(m.errors.operation_failed)
+        if (await loadState()) {
+          toast.success(apply ? m.isolation.joined : m.isolation.left)
+        }
+      })
+    },
+    [apiClient, confirm, loadState, runAction]
+  )
+
   const runTest = React.useCallback(
     async (ids: string[], options?: { test?: TestConfig; apply?: boolean }) => {
       if (busyRef.current.parallel) return
       const l = langRef.current
       const m = getMessages(l)
-      const list = uniqueValues(ids)
+      const cfg = configRef.current
+      const selected = new Set(uniqueValues(ids))
+      const targets = accounts.filter((a) => selected.has(a.id) && canCheckAccount(a, cfg))
+      const list = targets.map((a) => a.id)
       if (!list.length) {
-        toast.error(m.validation.selectOneToRun)
+        toast.error(selected.size ? m.errors.no_available_accounts : m.validation.selectOneToRun)
         return
       }
       const test = buildTest(options?.test || manualTestRef.current)
@@ -1037,9 +1073,11 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
         toast.error(issue)
         return
       }
-      const cfg = configRef.current
+      const isolatedCount = targets.filter((a) => a.disabled).length
       const apply =
-        cfg.allow_manual && (options?.apply === undefined ? manualApplyRef.current : options.apply)
+        isolatedCount < list.length &&
+        cfg.allow_manual &&
+        (options?.apply === undefined ? manualApplyRef.current : options.apply)
       const maxCalls = list.length * testCalls(test, cfg.audio_models).max
       if (!maxCalls) {
         toast.error(m.manual.cost.disabled)
@@ -1049,21 +1087,28 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
         title: m.confirm.startTitle,
         message:
           fmtMsg(m.confirm.startMsg, { count: list.length, max: maxCalls }) +
-          runBudgetNote(l, list.length, test, cfg, requestsTodayRef.current) +
+          runBudgetNote(l, list.length, test, cfg, requestsTodayRef.current, isolatedCount) +
           (apply ? m.confirm.startApplyNote : ""),
         confirmLabel: m.confirm.startBtn,
         danger: apply && cfg.action === "auto",
       })
       if (!ok) return
       await runAction("run", async () => {
-        const res = await apiClient.call<{ id?: string }>("run", { ids: list, test, apply })
+        const res = await apiClient.call<{ id?: string }>("run", {
+          ids: list,
+          test,
+          apply,
+          isolation_keys: Object.fromEntries(
+            targets.filter((a) => a.disabled).map((a) => [a.id, a.isolation_key])
+          ),
+        })
         await trackStartedJob(res)
         if (connectedRef.current) {
           toast.info(fmtMsg(m.jobs.toast.submitted, { count: list.length }))
         }
       })
     },
-    [apiClient, confirm, runAction, trackStartedJob]
+    [accounts, apiClient, confirm, runAction, trackStartedJob]
   )
 
   const resetManualTest = React.useCallback(() => {
@@ -1102,18 +1147,20 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
       const l = langRef.current
       const m = getMessages(l)
       const cfg = configRef.current
-      const count = accounts.filter(
-        (a) =>
-          (!plan.include.length || plan.include.includes(a.id)) &&
-          !plan.exclude.includes(a.id) &&
-          (!plan.subscription || plan.subscription === a.subscription)
-      ).length
+      const targets = planAccounts(accounts, cfg, plan)
+      const count = targets.length
+      if (!count) {
+        toast.error(m.errors.no_available_accounts)
+        return
+      }
+      const isolatedCount = targets.filter((a) => a.disabled).length
       const limit = count * testCalls(plan.test, cfg.audio_models).max
       const ok = await confirm({
         title: m.confirm.runPlanTitle,
         message:
           fmtMsg(m.confirm.runPlanMsg, { name: plan.name, count, max: limit }) +
-          runBudgetNote(l, count, plan.test, cfg, requestsTodayRef.current),
+          runBudgetNote(l, count, plan.test, cfg, requestsTodayRef.current, isolatedCount) +
+          (isolatedCount < count ? m.confirm.startApplyNote : ""),
         confirmLabel: m.confirm.runPlanBtn,
       })
       if (!ok) return
@@ -1392,6 +1439,7 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
     loadOverview,
     historyEpoch,
     changeConcurrency,
+    toggleObservation,
     runTest,
     cancelJob,
     retryJob,

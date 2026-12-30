@@ -4,7 +4,7 @@
 
 给 **CLIProxyAPI v8.1.40** 的 Linux 原生插件。安装后从官方 CPAMC 左侧 **插件 → Codex 智能巡检** 进入。指定一个或多个 Codex 认证文件，执行随机蜂鸣音频检测或 Dubias 多语言数字指纹检测。计划在 CPA 进程内运行，不依赖浏览器、外部数据库、Python、Node.js 或 cron。
 
-**默认只记录，不创建巡检计划，不调整 priority，不发送通知，不联网更新参考库。** 主动检测会消耗所选账号的真实额度，也会经过 CPA 的原生可用性判断和失败处理。先对少量账号做手动测试，再设置预算和计划。
+**默认只记录，不创建巡检计划，不调整 priority，不发送通知，不联网更新参考库。** 主动检测会消耗所选账号的真实额度，启用账号经过 CPA 原生调度；停用账号仅在明确授权后使用隔离通道。先对少量账号做手动测试，再设置预算和计划。
 
 [官方面板实测：纯白](docs/screenshots/overview-white.png) · [浅色](docs/screenshots/overview-light.png) · [深色](docs/screenshots/overview-dark.png) · [检测](docs/screenshots/manual.png) · [设置](docs/screenshots/settings.png)。截图为旧版界面，待更新，使用本地合成账号，非真实上游检测结论。
 
@@ -12,7 +12,7 @@
 
 [下载最新发布包及校验和](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/latest) · [构建状态](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
 
-1. 选择对应平台的 `cpa-codex-sentinel_0.3.2_linux_amd64.zip` 或 `..._arm64.zip`。校验 `checksums.txt`，把 ZIP 根目录内的 **cpa-codex-sentinel.so** 解压到 CPA 的插件目录。不要放入认证目录，勿更名。
+1. 选择对应平台的 `cpa-codex-sentinel_0.4.0_linux_amd64.zip` 或 `..._arm64.zip`。校验 `checksums.txt`，把 ZIP 根目录内的 **cpa-codex-sentinel.so** 解压到 CPA 的插件目录。不要放入认证目录，勿更名。
 2. 合并配置，保留现有管理鉴权、插件和路由设置。示例：
 
 ```yaml
@@ -27,6 +27,16 @@ plugins:
 
 3. 给 CPA 设置 `CODEX_SENTINEL_DIR=/var/lib/codex-sentinel`，保证运行账号可写，然后重启。插件加载与 SQLite 初始化失败时查 CPA 日志。使用与 CPA 同源的 CPAMC；如果没有保存管理密码，插件页会要求输入一次，不另存密钥。
 4. 在「设置」核对目标模型和「模型支持音频」；在「检测」选中一个账号，先用「快速」方式。打开「记录」里的详情分别查看请求名、上游声明、指纹首选、有效样本、候选和理由。新建计划后须明确启用。
+
+## 停用账号：养号或观察
+
+停用后默认**养号**。Sentinel 不向该账号发送检测请求，包括全选、重试和定时任务。CPA 自身仍可能刷新 OAuth；养号不是宿主级断网。
+
+1. 在设置选择隔离检测「仅手动」或「手动和计划」并保存。在手动检测列表对指定停用账号点「加入观察」。仅打开全局开关不会授权任何账号。
+2. 可直接手动检测，或新建「仅停用账号」的指纹计划。原有计划默认只检测启用账号。开启通知后，同一计划连续三次指纹匹配会提醒人工复核。
+3. 点「转为养号」撤销观察并取消该账号的在途检查；已发出的请求无法撤回。认证文件变更后需要重新加入观察。
+
+隔离检测消耗真实额度，只检测上游能力，不代表业务路由正常；不修改认证文件、健康计票、优先级或账号开关。支持范围见[配置说明](docs/configuration.md)。
 
 ## 检测与动作
 
@@ -54,7 +64,7 @@ make tools
 make web-install && make web
 export PATH="$HOME/.local/bin:$PATH"
 go test ./... && go test -race ./... && go vet ./...
-make dist VERSION=0.3.2
+make dist VERSION=0.4.0
 (cd dist && sha256sum -c checksums.txt)
 python3 scripts/host-smoke.py /path/to/CLIProxyAPI dist/cpa-codex-sentinel.so
 ```

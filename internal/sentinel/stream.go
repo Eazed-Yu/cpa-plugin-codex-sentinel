@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -196,7 +197,7 @@ type streamChunk struct {
 
 // The ABI read is synchronous and may outlive stream_close. Keep it off the
 // deadline path and never let a late callback touch the sample or tracker.
-func (a *App) streamChunks(id string, reads <-chan struct{}) <-chan streamChunk {
+func (a *App) streamChunks(h streamHandle, reads <-chan struct{}) <-chan streamChunk {
 	// One reply per request. A read finishing after cancellation can drop
 	// its result into the buffer and exit without waiting for the caller.
 	chunks := make(chan streamChunk, 1)
@@ -204,7 +205,7 @@ func (a *App) streamChunks(id string, reads <-chan struct{}) <-chan streamChunk 
 		defer close(chunks)
 		for range reads {
 			var c streamChunk
-			c.err = a.call("host.model.stream_read", map[string]string{"stream_id": id}, &c)
+			c.err = a.call(h.method("stream_read"), map[string]string{"stream_id": h.ID}, &c)
 			chunks <- c
 		}
 	})
@@ -213,12 +214,12 @@ func (a *App) streamChunks(id string, reads <-chan struct{}) <-chan streamChunk 
 
 func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start time.Time, t target) (string, string) {
 	reads := make(chan struct{}, 1)
-	chunks := a.streamChunks(h.ID, reads)
+	chunks := a.streamChunks(h, reads)
 	var interrupted bool
 	defer func() {
 		close(reads)
 		if !interrupted {
-			a.closeStream(h.ID)
+			a.closeStream(h)
 			return
 		}
 		// Keep a stuck host call within the same account/concurrency bound
@@ -232,13 +233,14 @@ func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start t
 				delete(a.opening, t.ID)
 				a.mu.Unlock()
 			}()
-			a.closeStream(h.ID)
+			a.closeStream(h)
 			for range chunks {
 			}
 		})
 	}()
 
 	var p responseStream
+	var audioError []byte
 	var nextUpdate int64
 	var highWater int
 	timer := time.NewTimer(time.Until(start.Add(firstNumberTimeout)))
@@ -272,6 +274,21 @@ func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start t
 		}
 		if c.Error != "" {
 			return p.failure(s, classify(errors.New(c.Error)))
+		}
+		// Raw HTTP errors are not SSE. Only recognize explicit unsupported
+		// audio; never store arbitrary error bodies or treat them as answers.
+		if h.isolated && h.Status >= 400 {
+			if len(audioError)+len(c.Payload) > 16<<10 {
+				return "", "http_" + strconv.Itoa(h.Status)
+			}
+			audioError = append(audioError, c.Payload...)
+			if !c.Done {
+				continue
+			}
+			if classify(errors.New(string(audioError))) == "unsupported" {
+				return "", "unsupported"
+			}
+			return "", "http_" + strconv.Itoa(h.Status)
 		}
 		if len(c.Payload) > 0 {
 			s.ProgressMS = time.Since(start).Milliseconds()

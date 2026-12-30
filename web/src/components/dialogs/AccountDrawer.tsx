@@ -28,6 +28,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { AccountStatusBadges } from "@/components/sentinel/AccountTable"
 import { HelpTip } from "@/components/sentinel/HelpTip"
 import {
+  AccountResultBadge,
   ConfidenceBar,
   PriorityChip,
   ResultBadge,
@@ -39,6 +40,7 @@ import { AuthError } from "@/lib/api"
 import {
   accountNameText,
   arr,
+  canCheckAccount,
   fingerprintLabel,
   fmtShortTime,
   fmtTime,
@@ -72,6 +74,7 @@ function AccountDrawerInner({ account }: { account: Account }) {
     lang,
     msg,
     closeAccountDrawer,
+    config,
     canPatch,
     busy,
     apiCall,
@@ -152,10 +155,7 @@ function AccountDrawerInner({ account }: { account: Account }) {
         <div className="flex flex-col gap-4 p-4">
           <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-surface-subtle p-3">
             <KV label={msg.accounts.drawer.latest}>
-              <ResultValueBadge
-                value={account.last_result}
-                onClick={jumpToAccountHistory}
-              />
+              <AccountResultBadge account={account} onClick={jumpToAccountHistory} />
             </KV>
             <KV
               label={msg.accounts.drawer.latestValid}
@@ -353,7 +353,7 @@ function AccountDrawerInner({ account }: { account: Account }) {
       <SheetFooter className="flex-row flex-wrap items-center justify-start gap-2 border-t border-border bg-surface-subtle">
         <Button
           size="sm"
-          disabled={Boolean(busy.run)}
+          disabled={!canCheckAccount(account, config) || Boolean(busy.run)}
           onClick={() => {
             closeAccountDrawer()
             void runTest([account.id])

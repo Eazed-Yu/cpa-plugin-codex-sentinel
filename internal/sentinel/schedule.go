@@ -10,6 +10,9 @@ import (
 )
 
 func inScope(p Plan, t target) bool {
+	if p.Scope != "all" && (p.Scope == "disabled") != t.Disabled {
+		return false
+	}
 	return (len(p.Include) == 0 || slices.Contains(p.Include, t.ID)) && !slices.Contains(p.Exclude, t.ID) && (p.Subscription == "" || p.Subscription == t.Subscription)
 }
 func nextTime(p Plan, from int64, abnormal bool) int64 {
@@ -70,7 +73,7 @@ func (a *App) reschedule(j Job, ts []target) {
 		p.Next = nextTime(p, j.Finished, false)
 		for _, t := range ts {
 			due := p.Next
-			if t.Health.Health != "healthy" && t.Health.Health != "unknown" {
+			if !t.Disabled && t.Health.Health != "healthy" && t.Health.Health != "unknown" {
 				due = nextTime(p, j.Finished, true)
 			}
 			if _, e := tx.Exec("INSERT OR REPLACE INTO schedules VALUES(?,?,?)", p.ID, t.ID, due); e != nil {

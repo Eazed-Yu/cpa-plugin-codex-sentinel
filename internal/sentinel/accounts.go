@@ -17,11 +17,14 @@ type entry struct {
 	ID, Name, Email, Provider, Source string
 	Index                             string `json:"auth_index"`
 	Disabled, Unavailable             bool
+	ModTime                           time.Time `json:"modtime"`
 	Retry                             time.Time `json:"next_retry_after"`
 	Priority, Success, Failed         int
 }
 type target struct {
-	watch *tracker
+	watch   *tracker
+	session string
+	plan    string
 	Account
 	file    entry
 	present bool
@@ -32,6 +35,9 @@ var errRoute = errors.New("routing_mismatch")
 
 func digest(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:16]) }
 func (a *App) readFile(f entry) (target, error) {
+	return a.readCredential(f, nil)
+}
+func (a *App) readCredential(f entry, credential *isolatedCredential) (target, error) {
 	if f.Source != "file" || f.Provider != "codex" || f.Index == "" || f.ID == "" || f.Name == "" {
 		return target{}, errRoute
 	}
@@ -39,6 +45,7 @@ func (a *App) readFile(f entry) (target, error) {
 		Index string `json:"auth_index"`
 		Name  string
 		JSON  *struct {
+			isolatedCredential
 			Email    string
 			Type     string
 			Priority json.RawMessage
@@ -51,6 +58,9 @@ func (a *App) readFile(f entry) (target, error) {
 		return target{}, errRoute
 	}
 	m := r.JSON
+	if !f.Disabled && m.Disabled {
+		return target{}, errRoute
+	}
 	email := strings.ToLower(strings.TrimSpace(m.Email))
 	if email != "" && f.Email != "" && !strings.EqualFold(f.Email, email) {
 		return target{}, errRoute
@@ -93,14 +103,25 @@ func (a *App) readFile(f entry) (target, error) {
 	}
 	rs := []rune(label)
 	label = fmt.Sprintf("%s*** · %s", string(rs[:min(2, len(rs))]), id[:6])
-	return target{Account: Account{ID: id, Name: label, Subscription: m.Plan, Priority: f.Priority, PriorityPresent: present, Disabled: f.Disabled, Cooling: f.Unavailable || f.Retry.After(time.Now()), Health: Health{Health: "unknown"}, Ownership: Ownership{Route: "unmanaged"}}, file: f, present: present, strong: email != "" || m.Account != ""}, nil
+	var key string
+	if f.Disabled && m.Disabled && !f.ModTime.IsZero() {
+		key = digest(id + ":" + f.ModTime.UTC().Format(time.RFC3339Nano))
+		if credential != nil {
+			*credential = m.isolatedCredential
+			credential.account = m.Account
+		}
+	}
+	return target{Account: Account{IsolationKey: key, ID: id, Name: label, Subscription: m.Plan, Priority: f.Priority, PriorityPresent: present, Disabled: f.Disabled, Cooling: f.Unavailable || f.Retry.After(time.Now()), Health: Health{Health: "unknown"}, Ownership: Ownership{Route: "unmanaged"}}, file: f, present: present, strong: email != "" || m.Account != ""}, nil
 }
 func (a *App) fresh(t target) (target, error) {
+	return a.freshCredential(t, nil)
+}
+func (a *App) freshCredential(t target, credential *isolatedCredential) (target, error) {
 	var r struct{ Auth entry }
 	if a.call("host.auth.get_runtime", map[string]string{"auth_index": t.file.Index}, &r) != nil || r.Auth.ID != t.file.ID || r.Auth.Index != t.file.Index {
 		return target{}, errRoute
 	}
-	u, e := a.readFile(r.Auth)
+	u, e := a.readCredential(r.Auth, credential)
 	if e != nil || u.ID != t.ID {
 		return target{}, errRoute
 	}
@@ -125,6 +146,18 @@ func (a *App) roster() (map[string]target, error) {
 		}
 		if e = optional(a.db, "SELECT data FROM owners WHERE id=?", &u.Ownership, u.ID); e != nil {
 			return nil, e
+		}
+		if u.Disabled {
+			var obs observation
+			if e = loadObservation(a.db, u.ID, &obs); e != nil {
+				return nil, e
+			}
+			u.Observing = obs.matches(u)
+			if u.Observing {
+				u.session = obs.Session
+				u.IsolatedResult = obs.LastResult
+			}
+			u.Cooling = u.Cooling || obs.Until > now()
 		}
 		list[u.ID] = u
 	}

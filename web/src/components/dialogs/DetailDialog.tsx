@@ -458,23 +458,27 @@ function DetailBody({ data }: { data: DetailResponse }) {
               <EnumBadge kind="audio" value={result.audio} dot />
             </div>
           )}
-          {result.health && (
+          {!result.isolated && result.health && (
             <div className="inline-flex items-center gap-1.5">
               <span className="text-muted-foreground">{msg.detail.health}</span>
               <EnumBadge kind="health" value={result.health} dot />
             </div>
           )}
-          <div className="inline-flex items-center gap-1.5">
-            <span className="text-muted-foreground">{msg.detail.priority}</span>
-            <Badge
-              variant={changed ? "warning" : "neutral"}
-              className="font-mono"
-            >
-              {changed
-                ? `${result.priority_before} → ${result.priority_after}`
-                : String(result.priority_after)}
-            </Badge>
-          </div>
+          {result.isolated ? (
+            <span className="text-muted-foreground">{msg.isolation.resultTip}</span>
+          ) : (
+            <div className="inline-flex items-center gap-1.5">
+              <span className="text-muted-foreground">{msg.detail.priority}</span>
+              <Badge
+                variant={changed ? "warning" : "neutral"}
+                className="font-mono"
+              >
+                {changed
+                  ? `${result.priority_before} → ${result.priority_after}`
+                  : String(result.priority_after)}
+              </Badge>
+            </div>
+          )}
           {result.mode && (
             <div className="inline-flex items-center gap-1.5 sm:ml-auto">
               <EnumBadge kind="mode" value={result.mode} />

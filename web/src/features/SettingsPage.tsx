@@ -28,6 +28,7 @@ import {
   FieldContent,
   FieldDescription,
   FieldError,
+  FieldGroup,
   FieldLabel,
   FieldTitle,
 } from "@/components/ui/field"
@@ -60,6 +61,7 @@ import {
 } from "@/lib/format"
 import {
   ACTIONS,
+  ISOLATION_MODES,
   SCENARIOS,
   SENSITIVITY,
   TEST_PRESETS,
@@ -715,11 +717,36 @@ export function SettingsPage() {
                 0,
                 10000000
               )}
-              {switchField(
-                "skip_disabled",
-                "cfg-skip-disabled",
-                msg.settings.skipDisabled
-              )}
+              <FieldGroup className="py-2.5">
+                <Field orientation="responsive">
+                  <FieldContent>
+                    <FieldTitle id="cfg-isolation">{msg.isolation.title}</FieldTitle>
+                    <FieldDescription id="cfg-isolation-help">
+                      {msg.isolation.requirements}
+                      {draft.isolation === "all" && ` ${msg.isolation.notifications}`}
+                    </FieldDescription>
+                  </FieldContent>
+                  <ToggleGroup
+                    type="single"
+                    size="sm"
+                    variant="outline"
+                    className="flex-wrap"
+                    value={draft.isolation}
+                    aria-labelledby="cfg-isolation"
+                    aria-describedby="cfg-isolation-help"
+                    onValueChange={(value) => {
+                      const isolation = ISOLATION_MODES.find((mode) => mode === value)
+                      if (isolation) patchDraft((prev) => ({ ...prev, isolation }))
+                    }}
+                  >
+                    {ISOLATION_MODES.map((mode) => (
+                      <ToggleGroupItem key={mode} value={mode}>
+                        {msg.isolation.modes[mode]}
+                      </ToggleGroupItem>
+                    ))}
+                  </ToggleGroup>
+                </Field>
+              </FieldGroup>
               {switchField(
                 "skip_cooling",
                 "cfg-skip-cooling",

@@ -4,9 +4,11 @@ import type {
   ActionMode,
   BadgeTone,
   Config,
+  IsolationMode,
   Lang,
   MissedPolicy,
   Plan,
+  PlanScope,
   PresetKey,
   SensitivityKey,
   TabId,
@@ -43,6 +45,8 @@ export const TAB_ALIASES: Record<string, TabId> = {
 
 export const MODES: TestMode[] = ["adaptive", "full", "audio_only", "fingerprint_only"]
 export const ACTIONS: ActionMode[] = ["record", "alert", "auto"]
+export const ISOLATION_MODES: IsolationMode[] = ["off", "manual", "all"]
+export const PLAN_SCOPES: PlanScope[] = ["enabled", "disabled", "all"]
 export const MISSED: MissedPolicy[] = ["skip", "once"]
 
 export const ZONES: string[] = [

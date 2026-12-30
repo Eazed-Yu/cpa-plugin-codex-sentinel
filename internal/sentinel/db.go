@@ -25,6 +25,7 @@ var schema string
 
 type App struct {
 	progress      progressBook
+	isolated      map[string]context.CancelFunc // cancel only the account being rested
 	budgetChanged chan struct{}
 	db            *sql.DB
 	lock          *os.File
@@ -180,7 +181,7 @@ func Open(dir string, call func(string, any, any) error) (*App, error) {
 		return nil, e
 	}
 	db.SetMaxOpenConns(1)
-	a := &App{db: db, lock: f, call: call, cfg: defaults(), opening: map[string]bool{}, busy: map[string]string{}, active: map[string]context.CancelFunc{}, plans: map[string]bool{}}
+	a := &App{isolated: make(map[string]context.CancelFunc), db: db, lock: f, call: call, cfg: defaults(), opening: map[string]bool{}, busy: map[string]string{}, active: map[string]context.CancelFunc{}, plans: map[string]bool{}}
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	ok := false
 	defer func() {

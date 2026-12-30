@@ -17,7 +17,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldTitle,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
@@ -47,14 +53,17 @@ import {
   localZone,
   normalizePlan,
   normalizeTest,
+  planAccounts,
   uniqueValues,
   validatePlan,
 } from "@/lib/format"
 import {
   MISSED,
+  PLAN_SCOPES,
   PLAN_TEMPLATES,
   TEST_PRESETS,
   ZONES,
+  fmtMsg,
   friendlyError,
   labelOf,
 } from "@/lib/i18n"
@@ -64,6 +73,7 @@ interface PlanDraft {
   id: string
   name: string
   enabled: boolean
+  scope: Plan["scope"]
   test: EditableTest
   include: string[]
   exclude: string[]
@@ -118,6 +128,14 @@ function PlanEditorForm({
     [accounts]
   )
 
+  const selection = {
+    scope: draft.scope,
+    include: pickMode === "some" ? uniqueValues(arr(draft.include)) : [],
+    exclude: uniqueValues(arr(draft.exclude)),
+    subscription: draft.subscription.trim(),
+  }
+  const targets = planAccounts(accounts, config, selection)
+
   const handleSubmit = async (ev: React.FormEvent) => {
     ev.preventDefault()
     if (saving) return
@@ -131,9 +149,7 @@ function PlanEditorForm({
         rounds: int(draft.test.rounds, 0),
         audio_count: int(draft.test.audio_count, 0),
       }),
-      include: pickMode === "some" ? uniqueValues(arr(draft.include)) : [],
-      exclude: uniqueValues(arr(draft.exclude)),
-      subscription: draft.subscription.trim(),
+      ...selection,
       interval: int(draft.interval, 0),
       retest: int(draft.retest, 0),
       daily: draft.daily.trim(),
@@ -287,31 +303,68 @@ function PlanEditorForm({
 
           <Separator />
 
-          <section className="flex flex-col gap-3">
-            <h3 className="text-[13px] font-semibold">{ed.accounts}</h3>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              value={pickMode}
-              onValueChange={(value) => {
-                if (value === "all" || value === "some") setPickMode(value)
-              }}
-              aria-label={ed.accounts}
-            >
-              <ToggleGroupItem value="all">{ed.all}</ToggleGroupItem>
-              <ToggleGroupItem value="some">{ed.choose}</ToggleGroupItem>
-            </ToggleGroup>
-
-            {pickMode === "some" && (
-              <AccountPicker
-                id="picker-plan-include-search"
-                label={ed.chooseAccounts}
-                selected={draft.include}
-                onChange={(include) => setDraft({ ...draft, include })}
-              />
-            )}
-          </section>
+          <FieldGroup className="gap-3">
+            <Field>
+              <FieldTitle id="plan-scope">{ed.scope}</FieldTitle>
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                size="sm"
+                className="flex-wrap"
+                value={draft.scope}
+                aria-labelledby="plan-scope"
+                aria-describedby="plan-scope-help"
+                onValueChange={(value) => {
+                  const scope = PLAN_SCOPES.find((item) => item === value)
+                  if (scope) setDraft({ ...draft, scope })
+                }}
+              >
+                {PLAN_SCOPES.map((scope) => (
+                  <ToggleGroupItem
+                    key={scope}
+                    value={scope}
+                    disabled={scope !== "enabled" && config.isolation !== "all"}
+                  >
+                    {msg.schedule.scopes[scope]}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+              <FieldDescription id="plan-scope-help">
+                {config.isolation !== "all"
+                  ? msg.schedule.isolationOff
+                  : `${msg.isolation.requirements} ${msg.isolation.notifications}`}
+              </FieldDescription>
+            </Field>
+            <Field>
+              <FieldTitle>{ed.accounts}</FieldTitle>
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                size="sm"
+                value={pickMode}
+                onValueChange={(value) => {
+                  if (value === "all" || value === "some") setPickMode(value)
+                }}
+                aria-label={ed.accounts}
+              >
+                <ToggleGroupItem value="all">{ed.all}</ToggleGroupItem>
+                <ToggleGroupItem value="some">{ed.choose}</ToggleGroupItem>
+              </ToggleGroup>
+              {pickMode === "some" && (
+                <AccountPicker
+                  id="picker-plan-include-search"
+                  label={ed.chooseAccounts}
+                  selected={draft.include}
+                  onChange={(include) => setDraft({ ...draft, include })}
+                />
+              )}
+              <FieldDescription aria-live="polite">
+                {fmtMsg(ed.eligible, {
+                  count: pickMode === "some" && !selection.include.length ? 0 : targets.length,
+                })}
+              </FieldDescription>
+            </Field>
+          </FieldGroup>
 
           <Separator />
 
@@ -493,6 +546,7 @@ export function PlanEditorDialog() {
       id: "",
       name: "",
       enabled: false,
+      scope: "enabled",
       test: normalizeTest(config.test),
       include: [],
       exclude: [],

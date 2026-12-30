@@ -1,8 +1,10 @@
 import {
   ACTIONS,
+  ISOLATION_MODES,
   MISSED,
   MODES,
   MODEL_RE,
+  PLAN_SCOPES,
   SENSITIVITY,
   TEST_PRESETS,
   dateLocale,
@@ -17,6 +19,7 @@ import type {
   Job,
   Lang,
   Plan,
+  PlanScope,
   PresetKey,
   Result,
   SensitivityKey,
@@ -30,6 +33,7 @@ export const CONFIG_DEFAULTS: Config = {
   budget: 0,
   timeout: 120,
   period: 12,
+  isolation: "off",
   skip_disabled: true,
   skip_cooling: true,
   on_start: false,
@@ -142,8 +146,9 @@ export function normalizeConfig(raw: Partial<Config> | null | undefined): Config
   out.max_percent = int(src.max_percent, CONFIG_DEFAULTS.max_percent)
   out.cooldown = int(src.cooldown, CONFIG_DEFAULTS.cooldown)
   out.policy_model = src.policy_model == null ? "" : String(src.policy_model)
+  out.isolation = src.isolation && ISOLATION_MODES.includes(src.isolation) ? src.isolation : "off"
+  out.skip_disabled = true
   const boolKeys = [
-    "skip_disabled",
     "skip_cooling",
     "on_start",
     "paused",
@@ -176,6 +181,9 @@ export function normalizeAccount(raw: Partial<Account> | null | undefined): Acco
     subscription: src.subscription == null ? "" : String(src.subscription),
     priority: int(src.priority, 0),
     disabled: Boolean(src.disabled),
+    observing: src.observing === true,
+    isolation_key: typeof src.isolation_key === "string" ? src.isolation_key : "",
+    isolated_result: String(src.isolated_result || ""),
     cooling: Boolean(src.cooling),
     health: String(src.health || ""),
     route: String(src.route || ""),
@@ -196,6 +204,7 @@ export function normalizePlan(raw: Partial<Plan> | null | undefined): Plan {
     id: String(src.id || ""),
     name: String(src.name || ""),
     enabled: Boolean(src.enabled),
+    scope: src.scope && PLAN_SCOPES.includes(src.scope) ? src.scope : "enabled",
     test: normalizeTest(src.test),
     include: arr(src.include).map(String).filter(Boolean),
     exclude: arr(src.exclude).map(String).filter(Boolean),
@@ -403,7 +412,8 @@ export function runBudgetNote(
   count: number,
   test: TestConfig,
   config: Config,
-  requestsToday: number
+  requestsToday: number,
+  isolatedCount: number
 ): string {
   const c = getMessages(lang).confirm
   const { base, max } = testCalls(test, config.audio_models)
@@ -419,6 +429,10 @@ export function runBudgetNote(
     } else if (available < count * max) {
       note += c.budgetNoReplace
     }
+  }
+  if (isolatedCount) {
+    note += fmtMsg(c.isolatedNote, { count: isolatedCount })
+    if (test.mode === "adaptive") note += c.isolatedAdaptive
   }
   return note
 }
@@ -514,13 +528,38 @@ export function isValidZone(zone: string): boolean {
   }
 }
 
+export function canCheckAccount(
+  account: Account,
+  config: Config,
+  scope: "manual" | PlanScope = "manual"
+): boolean {
+  if (!account.disabled) {
+    return scope !== "disabled" && !(account.cooling && config.skip_cooling)
+  }
+  if (!account.observing || !account.isolation_key || account.cooling || scope === "enabled") {
+    return false
+  }
+  return config.isolation === "all" || (scope === "manual" && config.isolation === "manual")
+}
+
+export function planAccounts(
+  accounts: Account[],
+  config: Config,
+  plan: Pick<Plan, "scope" | "include" | "exclude" | "subscription">
+): Account[] {
+  return accounts.filter(
+    (a) =>
+      canCheckAccount(a, config, plan.scope) &&
+      (!plan.include.length || plan.include.includes(a.id)) &&
+      !plan.exclude.includes(a.id) &&
+      (!plan.subscription || plan.subscription === a.subscription)
+  )
+}
+
 export function planScopeText(lang: Lang, plan: Plan): string {
   const s = getMessages(lang).schedule
-  const parts = [
-    plan.include.length
-      ? fmtMsg(s.chosenAccounts, { n: plan.include.length })
-      : s.allAccounts,
-  ]
+  const parts = [s.scopes[plan.scope]]
+  if (plan.include.length) parts.push(fmtMsg(s.chosenAccounts, { n: plan.include.length }))
   if (plan.subscription) parts.push(plan.subscription)
   if (plan.exclude.length) parts.push(fmtMsg(s.excluded, { n: plan.exclude.length }))
   return parts.join(" · ")
@@ -685,7 +724,8 @@ export function buildConfigPayload(lang: Lang, d: SettingsDraft, aliasesText: st
   payload.budget = int(d.budget, 0)
   payload.timeout = int(d.timeout, 120)
   payload.period = int(d.period, 12)
-  payload.skip_disabled = Boolean(d.skip_disabled)
+  payload.isolation = ISOLATION_MODES.includes(d.isolation) ? d.isolation : "off"
+  payload.skip_disabled = true
   payload.skip_cooling = Boolean(d.skip_cooling)
   payload.on_start = Boolean(d.on_start)
   payload.retention = int(d.retention, 90)
@@ -755,6 +795,7 @@ export const CSV_COLUMNS: Array<keyof Result> = [
   "partial",
   "planned_rounds",
   "rounds",
+  "isolated",
 ]
 
 export function csvCell(value: unknown): string {

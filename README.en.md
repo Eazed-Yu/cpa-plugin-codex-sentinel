@@ -24,6 +24,12 @@ Set `CODEX_SENTINEL_DIR=/var/lib/codex-sentinel` in the CPA process environment 
 
 Use same-origin CPAMC. If CPAMC has not remembered the management key, enter it in the iframe for this session. Management requests require host authentication and v8 instance identity headers. The public page is static and contains no credentials.
 
+### Disabled accounts
+
+Disabled files rest by default: no Sentinel probes, including retries. This does not disable the host's OAuth refresh. Choose manual or manual + scheduled isolation in Settings, then explicitly enroll each disabled file on the inspection page. Existing plans select enabled accounts only. Re-enroll after file changes. Stopping observation cancels in-flight checks but cannot retract requests already sent.
+
+Isolated probes use the host HTTP transport and the file's current Codex access token, not the business scheduler. They spend real quota and cannot vote, change priority or enable an account. With alerts configured, three consecutive fingerprint matches in the same plan prompt human review.
+
 ### Safe rollout
 
 Start with one account and **Record only**. No schedules, notifications, network bank updates or automatic writes are enabled by default. Checks spend real quota. Review the target model and **Model supports audio** in Settings. **Common situations** fills in suggested combinations; nothing applies until you save. New installations check up to four accounts concurrently. The inspection page shows the per-account queue, audio result, live fingerprint counts and scores. Open completed results while the remaining accounts run. Only verified complete responses are scored.
@@ -45,7 +51,7 @@ export PATH="$HOME/.local/bin:$PATH"
 go test ./...
 go test -race ./...
 go vet ./...
-make dist VERSION=0.3.2
+make dist VERSION=0.4.0
 (cd dist && sha256sum -c checksums.txt)
 python3 scripts/host-smoke.py /path/to/CLIProxyAPI dist/cpa-codex-sentinel.so
 ```

@@ -102,7 +102,7 @@ export function AccountPicker({ id, label, selected, onChange }: AccountPickerPr
                   )}
                   {account.disabled && (
                     <ToneBadge
-                      text={msg.labels.flags.disabledShort}
+                      text={`${msg.labels.flags.disabledShort} · ${account.observing ? msg.isolation.observing : msg.isolation.resting}`}
                       tone="warning"
                       className="h-4 px-1.5 text-[10px]"
                     />

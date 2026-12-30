@@ -298,6 +298,9 @@ function LiveAccountCard({ p }: { p: AccountProgress }) {
           {p.name || acctLabel(p.account) || "—"}
         </strong>
 
+        {p.isolated && p.stage !== "done" && (
+          <ToneBadge text={msg.isolation.badge} tone="violet" help={msg.isolation.resultTip} />
+        )}
         {p.stage === "done" ? (
           <ResultBadge
             result={p}

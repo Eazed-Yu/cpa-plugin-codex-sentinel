@@ -9,6 +9,7 @@ type Test struct {
 }
 
 type Config struct {
+	Isolation    string            `json:"isolation"`
 	Test         Test              `json:"test"`
 	Concurrency  int               `json:"concurrency"`
 	Budget       int               `json:"budget"`
@@ -42,6 +43,7 @@ type Config struct {
 }
 
 type Plan struct {
+	Scope        string   `json:"scope"`
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
 	Enabled      bool     `json:"enabled"`
@@ -102,12 +104,13 @@ type Job struct {
 }
 
 type Snapshot struct {
-	RetryFingerprint map[string]bool `json:"retry_fingerprint,omitempty"`
-	Config           Config          `json:"config"`
-	Test             Test            `json:"test"`
-	Apply            bool            `json:"apply"`
-	IDs              []string        `json:"ids"`
-	Version          string          `json:"version"`
+	Sessions         map[string]string `json:"sessions,omitempty"`
+	RetryFingerprint map[string]bool   `json:"retry_fingerprint,omitempty"`
+	Config           Config            `json:"config"`
+	Test             Test              `json:"test"`
+	Apply            bool              `json:"apply"`
+	IDs              []string          `json:"ids"`
+	Version          string            `json:"version"`
 }
 
 // Round records only a calibrated three-sample group. Never combine
@@ -121,6 +124,7 @@ type Round struct {
 }
 
 type Result struct {
+	Isolated       bool    `json:"isolated,omitempty"`
 	PlannedRounds  int     `json:"planned_rounds,omitempty"`
 	Rounds         []Round `json:"rounds,omitempty"`
 	Partial        bool    `json:"partial,omitempty"`
@@ -183,6 +187,9 @@ type Audit struct {
 }
 
 type Account struct {
+	IsolatedResult string `json:"isolated_result,omitempty"`
+	Observing      bool   `json:"observing"`
+	IsolationKey   string `json:"isolation_key"`
 	Health
 	Ownership
 	ID              string `json:"id"`

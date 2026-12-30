@@ -16,7 +16,7 @@ import (
 
 // A successful screening on another model cannot vote for recovery.
 func vote(r evidence, c Config) int {
-	if r.Partial || r.Error != "" || r.Model != c.PolicyModel || (!r.fingerprint && (!c.AllowAudio || r.Audio == "not_expected")) {
+	if r.Isolated || r.Partial || r.Error != "" || r.Model != c.PolicyModel || (!r.fingerprint && (!c.AllowAudio || r.Audio == "not_expected")) {
 		return 0
 	}
 	switch r.Verdict {
@@ -279,7 +279,7 @@ func (a *App) guardLocked(reason string) error {
 	})
 }
 func (a *App) adjust(t target, r evidence, total int) int {
-	if a.cfg.Action != "auto" || a.updating || a.cfg.Paused || a.guard != "" || slices.Contains(a.cfg.Exclude, t.ID) || t.Intent != "" || t.LastJob != r.Job || r.Error != "" {
+	if t.Disabled || r.Isolated || a.cfg.Action != "auto" || a.updating || a.cfg.Paused || a.guard != "" || slices.Contains(a.cfg.Exclude, t.ID) || t.Intent != "" || t.LastJob != r.Job || r.Error != "" {
 		return t.Priority
 	}
 	if owned(t.Ownership) {

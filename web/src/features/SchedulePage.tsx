@@ -8,6 +8,7 @@ import {
   Trash2Icon,
 } from "lucide-react"
 
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -91,6 +92,7 @@ export function SchedulePage() {
                     })
                   : msg.schedule.neverRun
 
+            const isolationBlocked = plan.scope !== "enabled" && config.isolation !== "all"
             const preset = testPreset(plan.test)
             const modeLabel =
               preset === "quick"
@@ -189,6 +191,11 @@ export function SchedulePage() {
                       className="font-mono"
                     />
                   )}
+                  {isolationBlocked && (
+                    <Alert variant="warning">
+                      <AlertDescription>{msg.schedule.isolationOff}</AlertDescription>
+                    </Alert>
+                  )}
                 </CardContent>
 
                 <CardFooter className="flex-wrap justify-between gap-2 border-t border-border px-4 pt-3 text-xs">
@@ -199,7 +206,10 @@ export function SchedulePage() {
                     <Button
                       size="xs"
                       variant="outline"
-                      disabled={Boolean(busy[`plan-start:${plan.id}`])}
+                      disabled={
+                        (isolationBlocked && plan.scope === "disabled") ||
+                        Boolean(busy[`plan-start:${plan.id}`])
+                      }
                       onClick={() => void startPlan(plan.id)}
                     >
                       <PlayIcon data-icon="inline-start" />

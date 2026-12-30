@@ -908,7 +908,7 @@ export function HistoryPage() {
               <TableBody>
                 {rows.map((r) => {
                   const changed =
-                    Number(r.priority_before) !== Number(r.priority_after)
+                    !r.isolated && Number(r.priority_before) !== Number(r.priority_after)
                   return (
                     <TableRow key={r.id}>
                       <TableCell className="pl-4 font-mono whitespace-nowrap text-muted-foreground">

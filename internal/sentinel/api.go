@@ -19,6 +19,7 @@ type object = map[string]any
 type command struct {
 	Op, ID, Account, Job, Channel string
 	IDs                           []string
+	IsolationKeys                 map[string]string `json:"isolation_keys"`
 	Apply                         bool
 	Test                          Test
 	Config                        Config
@@ -68,8 +69,10 @@ func (a *App) command(q command) (any, error) {
 		limit := a.cfg.Concurrency
 		a.mu.Unlock()
 		return object{"jobs": jobs, "requests_today": used, "concurrency": limit}, e
+	case "observe":
+		return nil, a.observe(q.Account, q.ID, q.Apply)
 	case "run":
-		id, e := a.start(q.IDs, q.Test, "manual", q.Apply, "", false)
+		id, e := a.startWithRetries(q.IDs, q.Test, "manual", q.Apply, "", false, nil, q.IsolationKeys)
 		return object{"id": id}, e
 	case "retry":
 		id, e := a.retry(q.ID)
@@ -140,6 +143,11 @@ func (a *App) command(q command) (any, error) {
 		}
 		if policyChanged(a.cfg, q.Config) {
 			a.epoch++
+		}
+		if q.Config.Isolation != a.cfg.Isolation {
+			for _, stop := range a.isolated {
+				stop()
+			}
 		}
 		a.cfg = q.Config
 		return nil, logEvent(a.db, "audit", "", "configuration", q.Config.Action)
@@ -331,6 +339,6 @@ func (a *App) detail(id string) (any, error) {
 		snap.Test.Mode = "fingerprint_only"
 	}
 	var prev *Result
-	e = optional(a.db, `SELECT data FROM results WHERE account=? AND json_extract(data,'$.model')=? AND rowid < (SELECT rowid FROM results WHERE id=?) AND json_extract(data,'$.verdict') IN ('matched','screened','model_mismatch','family_mismatch','audio_mismatch','version_drift','audio_unsupported') AND json_extract(data,'$.reason')!='outside_audio_baseline' AND (json_extract(data,'$.valid')>0)=? ORDER BY rowid DESC LIMIT 1`, &prev, r.Account, r.Model, r.ID, r.Valid > 0)
+	e = optional(a.db, `SELECT data FROM results WHERE account=? AND json_extract(data,'$.model')=? AND coalesce(json_extract(data,'$.isolated'),0)=? AND rowid < (SELECT rowid FROM results WHERE id=?) AND json_extract(data,'$.verdict') IN ('matched','screened','model_mismatch','family_mismatch','audio_mismatch','version_drift','audio_unsupported') AND json_extract(data,'$.reason')!='outside_audio_baseline' AND (json_extract(data,'$.valid')>0)=? ORDER BY rowid DESC LIMIT 1`, &prev, r.Account, r.Model, r.Isolated, r.ID, r.Valid > 0)
 	return object{"result": r, "previous": prev, "config": snap.Config, "test": snap.Test, "samples": ss, "candidates": cs}, e
 }
