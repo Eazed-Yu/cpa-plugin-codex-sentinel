@@ -98,7 +98,7 @@ export function TopBar() {
           onValueChange={(value) => switchTab(value as TabId)}
           className="order-3 min-w-0 flex-1 basis-full md:order-none md:flex-initial md:basis-auto"
         >
-          <TabsList className="h-9 max-w-full overflow-x-auto border border-border bg-surface-subtle p-[3px]">
+          <TabsList className="no-scrollbar h-9 max-w-full justify-start overflow-x-auto overflow-y-hidden border border-border bg-surface-subtle p-[3px]">
             {TABS.map((id) => {
               const Icon = TAB_ICONS[id]
               return (
@@ -106,7 +106,7 @@ export function TopBar() {
                   key={id}
                   value={id}
                   data-tab={id}
-                  className="shrink-0 gap-1.5 px-2.5 text-[13px] data-active:bg-card data-active:text-info-foreground"
+                  className="shrink-0 gap-1.5 px-2.5 text-[13px] after:hidden data-active:bg-card data-active:text-info-foreground"
                 >
                   <Icon />
                   <span>{msg.app.tabs[id]}</span>
