@@ -1,7 +1,8 @@
 import * as React from "react"
 import { cn } from "cn"
-import { ArrowRightIcon, ArrowUpRightIcon, InfinityIcon } from "lucide-react"
+import { ArrowRightIcon, InfinityIcon } from "lucide-react"
 
+import { ActionHoverCard } from "@/components/sentinel/ActionHoverCard"
 import { Badge } from "@/components/ui/badge"
 import {
   HoverCard,
@@ -79,15 +80,7 @@ export function ToneBadge({
         className
       )}
     >
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation()
-          onClick?.()
-        }}
-      >
-        {inner}
-      </button>
+      <button type="button">{inner}</button>
     </Badge>
   ) : (
     <Badge
@@ -98,42 +91,35 @@ export function ToneBadge({
     </Badge>
   )
 
-  if (!hasPopover) return badgeEl
+  if (!hasPopover && !interactive) return badgeEl
 
   return (
-    <HoverCard openDelay={140} closeDelay={80}>
-      <HoverCardTrigger asChild>{badgeEl}</HoverCardTrigger>
-      <HoverCardContent side="top" align="start" className="flex flex-col gap-2">
-        <div className="flex items-center gap-1.5 font-semibold text-foreground">
-          <span
-            aria-hidden="true"
-            className={cn("size-2 shrink-0 rounded-full", DOT_CLASS[tone])}
-          />
-          <span>{text}</span>
-        </div>
-        {help && (
-          <p className="leading-relaxed text-muted-foreground">{help}</p>
-        )}
-        {detailRows && detailRows.length > 0 && (
-          <dl className="grid gap-1 border-t border-border pt-2">
-            {detailRows.map((row, i) => (
-              <div key={i} className="flex items-center justify-between gap-3">
-                <dt className="text-muted-foreground">{row.label}</dt>
-                <dd className="font-mono font-medium text-foreground">
-                  {row.value}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        )}
-        {actionHint && (
-          <div className="flex items-center gap-1 border-t border-border pt-1.5 text-[11px] font-medium text-info-foreground">
-            <ArrowUpRightIcon className="size-3 shrink-0" />
-            <span>{actionHint}</span>
-          </div>
-        )}
-      </HoverCardContent>
-    </HoverCard>
+    <ActionHoverCard
+      trigger={badgeEl}
+      actionLabel={actionHint}
+      onAction={onClick}
+    >
+      <div className="flex items-center gap-1.5 font-semibold text-foreground">
+        <span
+          aria-hidden="true"
+          className={cn("size-2 shrink-0 rounded-full", DOT_CLASS[tone])}
+        />
+        <span>{text}</span>
+      </div>
+      {help && <p className="leading-relaxed text-muted-foreground">{help}</p>}
+      {detailRows && detailRows.length > 0 && (
+        <dl className="grid gap-1 border-t border-border pt-2">
+          {detailRows.map((row, i) => (
+            <div key={i} className="flex items-center justify-between gap-3">
+              <dt className="text-muted-foreground">{row.label}</dt>
+              <dd className="font-mono font-medium text-foreground">
+                {row.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </ActionHoverCard>
   )
 }
 
@@ -183,6 +169,7 @@ export function ResultBadge(props: ResultBadgeProps) {
         text={msg.isolation.badge}
         tone="violet"
         help={msg.isolation.resultTip}
+        actionHint={msg.app.actions.clickToDetail}
         onClick={props.onClick}
       />
     </span>
@@ -419,7 +406,6 @@ export function BudgetPill({
   const trigger = (
     <button
       type="button"
-      onClick={onClick}
       className={cn(
         "inline-flex h-8 items-center gap-2 rounded-full border border-border bg-card px-2.5 font-mono text-xs transition-colors hover:border-input",
         nearCap ? "border-warning-border text-warning-foreground" : "text-muted-foreground hover:text-foreground"
@@ -449,24 +435,21 @@ export function BudgetPill({
   )
 
   return (
-    <HoverCard openDelay={140} closeDelay={80}>
-      <HoverCardTrigger asChild>{trigger}</HoverCardTrigger>
-      <HoverCardContent side="bottom" align="end" className="flex flex-col gap-2">
-        <div className="flex items-center justify-between font-semibold">
-          <span>{msg.overview.metrics.callsToday}</span>
-          <span className="font-mono">
-            {used} / {limit || msg.overview.metrics.unlimited}
-          </span>
-        </div>
-        {limit > 0 && <Progress value={pct} className="h-1.5" />}
-        <p className="text-muted-foreground">{msg.tips.budgetReset}</p>
-        {onClick && (
-          <div className="flex items-center gap-1 border-t border-border pt-1.5 text-[11px] font-medium text-info-foreground">
-            <ArrowUpRightIcon className="size-3" />
-            <span>{msg.app.actions.clickToBudget}</span>
-          </div>
-        )}
-      </HoverCardContent>
-    </HoverCard>
+    <ActionHoverCard
+      trigger={trigger}
+      actionLabel={msg.app.actions.clickToBudget}
+      onAction={onClick}
+      side="bottom"
+      align="end"
+    >
+      <div className="flex items-center justify-between font-semibold">
+        <span>{msg.overview.metrics.callsToday}</span>
+        <span className="font-mono">
+          {used} / {limit || msg.overview.metrics.unlimited}
+        </span>
+      </div>
+      {limit > 0 && <Progress value={pct} className="h-1.5" />}
+      <p className="text-muted-foreground">{msg.tips.budgetReset}</p>
+    </ActionHoverCard>
   )
 }

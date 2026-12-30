@@ -99,6 +99,7 @@ export type SettingsSection = "action" | "defaultCheck" | "scenarios" | "advance
 
 export interface SettingsFocus {
   section: SettingsSection
+  field?: "cfg-budget" | "cfg-isolation"
   seq: number
 }
 
@@ -120,7 +121,7 @@ interface SentinelContextValue {
   manualPreset: ManualPreset | null
   openManualWith: (filter: string) => void
   settingsFocus: SettingsFocus | null
-  openSettingsSection: (section: SettingsSection) => void
+  openSettingsSection: (section: SettingsSection, field?: SettingsFocus["field"]) => void
 
   // Auth & connection
   keySource: "" | "panel" | "manual"
@@ -446,14 +447,22 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
     }
   }, [themeMode])
 
+  const selectTab = React.useCallback((next: TabId) => {
+    // A deep link only belongs to the visit that requested it.
+    if (next !== "history") setHistoryPreset(null)
+    if (next !== "manual") setManualPreset(null)
+    if (next !== "settings") setSettingsFocus(null)
+    setTab(next)
+  }, [])
+
   React.useEffect(() => {
     const onHashChange = () => {
       const next = canonicalTab((location.hash || "").replace(/^#/, ""))
-      if (next) setTab(next)
+      if (next) selectTab(next)
     }
     window.addEventListener("hashchange", onHashChange)
     return () => window.removeEventListener("hashchange", onHashChange)
-  }, [])
+  }, [selectTab])
 
   const stopJobsPolling = React.useCallback(() => {
     if (jobsTimerRef.current !== null) {
@@ -840,7 +849,7 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
   const switchTab = React.useCallback(
     (next: TabId) => {
       const target = canonicalTab(next) || "overview"
-      setTab(target)
+      selectTab(target)
       store.set(TAB_KEY, target)
       try {
         history.replaceState(null, "", `#${target}`)
@@ -852,7 +861,7 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
         void loadOverview()
       }
     },
-    [loadOverview]
+    [loadOverview, selectTab]
   )
 
   const openHistoryWith = React.useCallback(
@@ -876,9 +885,9 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
   )
 
   const openSettingsSection = React.useCallback(
-    (section: SettingsSection) => {
+    (section: SettingsSection, field?: SettingsFocus["field"]) => {
       navSeqRef.current += 1
-      setSettingsFocus({ section, seq: navSeqRef.current })
+      setSettingsFocus({ section, field, seq: navSeqRef.current })
       switchTab("settings")
     },
     [switchTab]

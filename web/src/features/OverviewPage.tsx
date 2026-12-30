@@ -24,11 +24,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@/components/ui/hover-card"
+import { ActionHoverCard } from "@/components/sentinel/ActionHoverCard"
 import { Progress } from "@/components/ui/progress"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
@@ -188,12 +184,14 @@ export function OverviewPage() {
   const flaggedPct = total > 0 ? (flaggedCount / total) * 100 : 0
   const unknownPct = total > 0 ? (unknownCount / total) * 100 : 0
 
-  const handleDemotedCardClick = () => {
+  const showAccounts = (filter: "healthy" | "demoted") => {
     setAccountsOpen(true)
-    setAccountFilter((prev) => (prev === "demoted" ? "all" : "demoted"))
-    document
-      .getElementById("overview-accounts-card")
-      ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+    setAccountFilter(filter)
+    requestAnimationFrame(() => {
+      document
+        .getElementById("overview-accounts-card")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" })
+    })
   }
 
   return (
@@ -274,55 +272,76 @@ export function OverviewPage() {
       {/* 4 Interactive Visual KPI Cards */}
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {/* Healthy + segmented distribution bar */}
-        <Card size="sm" className="py-3">
-          <CardContent className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted-foreground">
-                {msg.overview.metrics.healthy}
-              </span>
-              <span className="font-mono text-[11px] text-muted-foreground">
-                {total > 0 ? `${Math.round(healthyPct)}%` : "—"}
-              </span>
-            </div>
-            <div className="font-mono text-xl leading-none font-bold">
-              {healthyCount}
-              <span className="text-xs font-medium text-muted-foreground">
-                {" "}
-                / {total}
-              </span>
-            </div>
-            <div
-              className="flex h-1.5 w-full overflow-hidden rounded-full bg-surface-raised"
-              aria-hidden="true"
-            >
-              {healthyPct > 0 && (
-                <div
-                  className="h-full bg-viz-success transition-all"
-                  style={{ width: `${healthyPct}%` }}
-                />
-              )}
-              {flaggedPct > 0 && (
-                <div
-                  className="h-full bg-viz-failure transition-all"
-                  style={{ width: `${flaggedPct}%` }}
-                />
-              )}
-              {unknownPct > 0 && (
-                <div
-                  className="h-full bg-muted-foreground/25 transition-all"
-                  style={{ width: `${unknownPct}%` }}
-                />
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Needs attention — hover breakdown + click to Manual filtered */}
-        <HoverCard openDelay={140} closeDelay={80}>
-          <HoverCardTrigger asChild>
+        <ActionHoverCard
+          side="bottom"
+          actionLabel={msg.app.actions.filterHealthy}
+          onAction={() => showAccounts("healthy")}
+          trigger={
             <button
               type="button"
-              onClick={() => openManualWith("flagged")}
+              className="text-left focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <Card
+                size="sm"
+                className={cn(
+                  "h-full py-3 transition-colors hover:border-input",
+                  accountFilter === "healthy" && "border-info-border"
+                )}
+              >
+                <CardContent className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      {msg.overview.metrics.healthy}
+                    </span>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {total > 0 ? `${Math.round(healthyPct)}%` : "—"}
+                      <ArrowUpRightIcon className="ml-1 inline size-3.5" />
+                    </span>
+                  </div>
+                  <div className="font-mono text-xl leading-none font-bold">
+                    {healthyCount}
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {" "}
+                      / {total}
+                    </span>
+                  </div>
+                  <div
+                    className="flex h-1.5 w-full overflow-hidden rounded-full bg-surface-raised"
+                    aria-hidden="true"
+                  >
+                    {healthyPct > 0 && (
+                      <div
+                        className="h-full bg-viz-success transition-all"
+                        style={{ width: `${healthyPct}%` }}
+                      />
+                    )}
+                    {flaggedPct > 0 && (
+                      <div
+                        className="h-full bg-viz-failure transition-all"
+                        style={{ width: `${flaggedPct}%` }}
+                      />
+                    )}
+                    {unknownPct > 0 && (
+                      <div
+                        className="h-full bg-muted-foreground/25 transition-all"
+                        style={{ width: `${unknownPct}%` }}
+                      />
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            </button>
+          }
+        />
+
+        {/* Needs attention — hover breakdown + click to Manual filtered */}
+        <ActionHoverCard
+          side="bottom"
+          actionLabel={msg.app.actions.clickToFilterFlagged}
+          onAction={() => openManualWith("flagged")}
+          trigger={
+            <button
+              type="button"
               className="text-left focus-visible:outline-2 focus-visible:outline-ring"
             >
               <Card
@@ -349,50 +368,58 @@ export function OverviewPage() {
                   </div>
                   <div className="flex flex-wrap gap-1">
                     {degradedCount > 0 && (
-                      <Badge variant="danger" className="h-4 px-1.5 text-[10px]">
+                      <Badge
+                        variant="danger"
+                        className="h-4 px-1.5 text-[10px]"
+                      >
                         {msg.labels.health.degraded} {degradedCount}
                       </Badge>
                     )}
                     {suspectCount > 0 && (
-                      <Badge variant="warning" className="h-4 px-1.5 text-[10px]">
+                      <Badge
+                        variant="warning"
+                        className="h-4 px-1.5 text-[10px]"
+                      >
                         {msg.labels.health.suspect} {suspectCount}
                       </Badge>
                     )}
                     {conflictCount > 0 && (
-                      <Badge variant="danger" className="h-4 px-1.5 text-[10px]">
+                      <Badge
+                        variant="danger"
+                        className="h-4 px-1.5 text-[10px]"
+                      >
                         {msg.labels.route.conflict} {conflictCount}
                       </Badge>
                     )}
                     {flaggedCount === 0 && (
-                      <span className="text-[11px] text-muted-foreground">—</span>
+                      <span className="text-[11px] text-muted-foreground">
+                        —
+                      </span>
                     )}
                   </div>
                 </CardContent>
               </Card>
             </button>
-          </HoverCardTrigger>
-          <HoverCardContent side="bottom" align="start" className="flex flex-col gap-2">
-            <div className="font-semibold">{msg.overview.metrics.flagged}</div>
-            <p className="font-mono text-[11.5px] text-muted-foreground">
-              {fmtMsg(msg.overview.metrics.degradedBreakdown, {
-                degraded: degradedCount,
-                suspect: suspectCount,
-                conflict: conflictCount,
-              })}
-            </p>
-            <div className="flex items-center gap-1 border-t border-border pt-1.5 text-[11px] font-medium text-info-foreground">
-              <ArrowUpRightIcon className="size-3" />
-              <span>{msg.app.actions.clickToFilterFlagged}</span>
-            </div>
-          </HoverCardContent>
-        </HoverCard>
+          }
+        >
+          <div className="font-semibold">{msg.overview.metrics.flagged}</div>
+          <p className="font-mono text-[11.5px] text-muted-foreground">
+            {fmtMsg(msg.overview.metrics.degradedBreakdown, {
+              degraded: degradedCount,
+              suspect: suspectCount,
+              conflict: conflictCount,
+            })}
+          </p>
+        </ActionHoverCard>
 
         {/* Demoted — hover explanation + click to filter Accounts card */}
-        <HoverCard openDelay={140} closeDelay={80}>
-          <HoverCardTrigger asChild>
+        <ActionHoverCard
+          side="bottom"
+          actionLabel={msg.app.actions.filterDemoted}
+          onAction={() => showAccounts("demoted")}
+          trigger={
             <button
               type="button"
-              onClick={handleDemotedCardClick}
               className="text-left focus-visible:outline-2 focus-visible:outline-ring"
             >
               <Card
@@ -427,19 +454,23 @@ export function OverviewPage() {
                 </CardContent>
               </Card>
             </button>
-          </HoverCardTrigger>
-          <HoverCardContent side="bottom" align="start" className="flex flex-col gap-1.5">
-            <p className="text-muted-foreground">{msg.tips.route.demoted}</p>
-            <p className="text-muted-foreground">{msg.tips.priorityHigherFirst}</p>
-          </HoverCardContent>
-        </HoverCard>
+          }
+        >
+          <p className="text-muted-foreground">{msg.tips.route.demoted}</p>
+          <p className="text-muted-foreground">
+            {msg.tips.priorityHigherFirst}
+          </p>
+        </ActionHoverCard>
 
         {/* Calls today — progress bar + click to Budget settings */}
-        <HoverCard openDelay={140} closeDelay={80}>
-          <HoverCardTrigger asChild>
+        <ActionHoverCard
+          side="bottom"
+          align="end"
+          actionLabel={msg.app.actions.clickToBudget}
+          onAction={() => openSettingsSection("defaultCheck", "cfg-budget")}
+          trigger={
             <button
               type="button"
-              onClick={() => openSettingsSection("defaultCheck")}
               className="text-left focus-visible:outline-2 focus-visible:outline-ring"
             >
               <Card
@@ -481,15 +512,10 @@ export function OverviewPage() {
                 </CardContent>
               </Card>
             </button>
-          </HoverCardTrigger>
-          <HoverCardContent side="bottom" align="end" className="flex flex-col gap-2">
-            <p className="text-muted-foreground">{msg.tips.budgetReset}</p>
-            <div className="flex items-center gap-1 border-t border-border pt-1.5 text-[11px] font-medium text-info-foreground">
-              <ArrowUpRightIcon className="size-3" />
-              <span>{msg.app.actions.clickToBudget}</span>
-            </div>
-          </HoverCardContent>
-        </HoverCard>
+          }
+        >
+          <p className="text-muted-foreground">{msg.tips.budgetReset}</p>
+        </ActionHoverCard>
       </section>
 
       <JobsPanel />
@@ -497,6 +523,7 @@ export function OverviewPage() {
       {/* Collapsible Accounts Card */}
       <CollapsibleCard
         id="overview-accounts-card"
+        className="scroll-mt-28"
         title={msg.overview.accountsTitle}
         icon={UsersIcon}
         open={accountsOpen}
@@ -535,6 +562,7 @@ export function OverviewPage() {
                   v === "demoted" ||
                   v === "healthy"
                 ) {
+                  setAccountsOpen(true)
                   setAccountFilter(v)
                 }
               }}
@@ -594,7 +622,7 @@ export function OverviewPage() {
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => switchTab("history")}
+            onClick={() => openHistoryWith({})}
           >
             {msg.app.actions.viewAll}
           </Button>

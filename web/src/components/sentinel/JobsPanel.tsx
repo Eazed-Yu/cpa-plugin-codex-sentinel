@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/hover-card"
 import { Progress } from "@/components/ui/progress"
 import { Separator } from "@/components/ui/separator"
+import { ActionHoverCard } from "@/components/sentinel/ActionHoverCard"
 import { CollapsibleCard } from "@/components/sentinel/CollapsibleCard"
 import { TipWrapper } from "@/components/sentinel/HelpTip"
 import { LangTag } from "@/components/sentinel/LangTag"
@@ -484,16 +485,21 @@ function JobRow({ job }: { job: Job }) {
               {expanded ? msg.jobs.collapseBtn : msg.jobs.progressBtn}
             </Button>
           )}
-          <TipWrapper text={msg.app.actions.clickToJobHistory}>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={msg.app.actions.viewHistory}
-              onClick={() => openHistoryWith({ job: job.id })}
-            >
-              <ExternalLinkIcon />
-            </Button>
-          </TipWrapper>
+          <ActionHoverCard
+            actionLabel={msg.app.actions.clickToJobHistory}
+            onAction={() => openHistoryWith({ job: job.id })}
+            align="end"
+            trigger={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label={msg.app.actions.viewHistory}
+              >
+                <ExternalLinkIcon />
+              </Button>
+            }
+          />
           {running && (
             <TipWrapper text={msg.jobs.cancelBtn}>
               <Button

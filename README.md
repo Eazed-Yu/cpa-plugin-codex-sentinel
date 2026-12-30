@@ -12,7 +12,7 @@
 
 [下载最新发布包及校验和](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/latest) · [构建状态](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
 
-1. 选择对应平台的 `cpa-codex-sentinel_0.4.0_linux_amd64.zip` 或 `..._arm64.zip`。校验 `checksums.txt`，把 ZIP 根目录内的 **cpa-codex-sentinel.so** 解压到 CPA 的插件目录。不要放入认证目录，勿更名。
+1. 选择对应平台的 `cpa-codex-sentinel_0.4.1_linux_amd64.zip` 或 `..._arm64.zip`。校验 `checksums.txt`，把 ZIP 根目录内的 **cpa-codex-sentinel.so** 解压到 CPA 的插件目录。不要放入认证目录，勿更名。
 2. 合并配置，保留现有管理鉴权、插件和路由设置。示例：
 
 ```yaml
@@ -64,7 +64,7 @@ make tools
 make web-install && make web
 export PATH="$HOME/.local/bin:$PATH"
 go test ./... && go test -race ./... && go vet ./...
-make dist VERSION=0.4.0
+make dist VERSION=0.4.1
 (cd dist && sha256sum -c checksums.txt)
 python3 scripts/host-smoke.py /path/to/CLIProxyAPI dist/cpa-codex-sentinel.so
 ```

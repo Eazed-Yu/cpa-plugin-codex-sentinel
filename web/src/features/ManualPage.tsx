@@ -86,6 +86,16 @@ export function ManualPage() {
       ? manualPreset.filter
       : filterState.value
 
+  React.useEffect(() => {
+    if (!manualPreset) return
+    const frame = requestAnimationFrame(() => {
+      document
+        .getElementById("manual-accounts")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [manualPreset])
+
   const setStatusFilter = (value: string) => {
     setFilterState({ value, presetSeq: manualPreset?.seq ?? 0 })
   }
@@ -278,6 +288,8 @@ export function ManualPage() {
 
       {/* Collapsible Accounts Picker Card */}
       <CollapsibleCard
+        id="manual-accounts"
+        className="scroll-mt-28"
         title={msg.manual.accountsTitle}
         icon={UsersIcon}
         flush
@@ -407,7 +419,7 @@ export function ManualPage() {
                 <Button
                   variant="outline"
                   size="xs"
-                  onClick={() => openSettingsSection("defaultCheck")}
+                  onClick={() => openSettingsSection("defaultCheck", "cfg-isolation")}
                 >
                   {msg.app.tabs.settings}
                 </Button>

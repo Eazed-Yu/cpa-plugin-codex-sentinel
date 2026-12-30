@@ -143,6 +143,7 @@ export function HistoryPage() {
   const [exporting, setExporting] = React.useState(false)
   const [clearing, setClearing] = React.useState(false)
 
+  const latestQuery = React.useRef<symbol | null>(null)
   const filtersRef = React.useRef(filters)
   const historyPresetRef = React.useRef(historyPreset)
   React.useEffect(() => {
@@ -192,11 +193,14 @@ export function HistoryPage() {
 
   const query = React.useCallback(
     async (override?: FilterState) => {
+      const request = Symbol()
+      latestQuery.current = request
       const execute = async (f: FilterState) => {
         let payload: Record<string, unknown>
         try {
           payload = buildPayload(f, true)
         } catch (err) {
+          setLoading(false)
           setError(err instanceof Error ? err.message : String(err))
           return
         }
@@ -213,6 +217,8 @@ export function HistoryPage() {
           apiCall<TrendResponse>("trend", trendPayload),
         ])
 
+        // A later account/job jump takes precedence over a slower previous query.
+        if (latestQuery.current !== request) return
         setLoading(false)
 
         if (histRes.status === "fulfilled") {
@@ -257,6 +263,9 @@ export function HistoryPage() {
   const presetSeq = historyPreset?.seq ?? 0
   React.useEffect(() => {
     void query()
+    return () => {
+      latestQuery.current = null
+    }
   }, [historyEpoch, presetSeq, query])
 
   const applyQuickRange = React.useCallback(

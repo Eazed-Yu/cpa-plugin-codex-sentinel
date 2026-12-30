@@ -178,17 +178,16 @@ export function SettingsPage() {
     })
   }
 
-  // Smooth scroll when deep-linked to a settings section
-  const focusSeq = settingsFocus?.seq ?? 0
-  const focusSection = settingsFocus?.section
   React.useEffect(() => {
-    if (!focusSeq || !focusSection) return
-    requestAnimationFrame(() => {
-      document
-        .getElementById(`settings-card-${focusSection}`)
-        ?.scrollIntoView({ behavior: "smooth", block: "start" })
+    if (!settingsFocus) return
+    const { section, field } = settingsFocus
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById(field ?? `settings-card-${section}`)
+      target?.scrollIntoView({ behavior: "smooth", block: field ? "center" : "start" })
+      if (field) target?.focus({ preventScroll: true })
     })
-  }, [focusSeq, focusSection])
+    return () => cancelAnimationFrame(frame)
+  }, [settingsFocus])
 
   const draft: SettingsDraft = dirty ? localDraft : savedConfig
   const aliasesText = dirty
@@ -428,6 +427,7 @@ export function SettingsPage() {
         {/* Card 1: Anomaly Policy */}
         <CollapsibleCard
           id="settings-card-action"
+          className="scroll-mt-28"
           title={msg.settings.actionCard}
           icon={ShieldAlertIcon}
           open={openSections.action}
@@ -523,8 +523,7 @@ export function SettingsPage() {
                 size="sm"
                 value={sensitivityValue}
                 onValueChange={(value) => {
-                  if (!value) return
-                  if (value === "custom") {
+                  if (value === "custom" || (!value && sensitivityValue === "custom")) {
                     setSectionOpen("advanced", true)
                     requestAnimationFrame(() =>
                       document.getElementById("cfg-threshold")?.focus()

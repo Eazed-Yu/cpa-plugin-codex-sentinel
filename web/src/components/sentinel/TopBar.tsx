@@ -166,7 +166,7 @@ export function TopBar() {
               <BudgetPill
                 used={requestsToday}
                 limit={config.budget}
-                onClick={() => openSettingsSection("defaultCheck")}
+                onClick={() => openSettingsSection("defaultCheck", "cfg-budget")}
               />
             </div>
           )}
