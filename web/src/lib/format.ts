@@ -98,7 +98,7 @@ export function manualStandardTest(raw: Partial<TestConfig> | null | undefined):
   const source = normalizeTest(raw)
   return {
     ...source,
-    mode: "full",
+    mode: "standard",
     audio_count: 1,
     rounds: 1,
   }
@@ -355,6 +355,13 @@ export function testCalls(
   audioModels: string[]
 ): { audio: number; rounds: number; base: number; max: number } {
   if (test.mode === "question") return { audio: 0, rounds: 0, base: 1, max: 1 }
+  if (test.mode === "standard") {
+    const audio = audioAllowed(audioModels, test.audio_model)
+      ? clampInt(test.audio_count, 1, 10, 1)
+      : 0
+    const fingerprint = 3 * clampInt(test.rounds, 1, 12, 1)
+    return { audio, rounds: 1, base: audio, max: audio + fingerprint + 1 }
+  }
   const audio =
     test.mode !== "fingerprint_only" && audioAllowed(audioModels, test.audio_model)
       ? clampInt(test.audio_count, 1, 10, 1)

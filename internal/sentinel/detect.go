@@ -101,6 +101,8 @@ func needFP(t Test, c Config, audio string, streak int) bool {
 	switch t.Mode {
 	case "audio_only":
 		return false
+	case "standard":
+		return audio != "correct"
 	case "full", "fingerprint_only":
 		return true
 	}
@@ -256,6 +258,10 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 	}
 	r.Model = opt.Model
 	r.Actual = ""
+	if opt.Mode == "standard" && !a.extendHold(t.ID, c.Budget, opt.Rounds*fingerprint.ProbesPerRound) {
+		r.fail("budget")
+		return
+	}
 	r.PlannedRounds = opt.Rounds
 	r.Partial = true
 	r.Verdict = "inconclusive"

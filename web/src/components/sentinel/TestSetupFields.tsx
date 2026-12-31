@@ -71,7 +71,7 @@ const MANUAL_PRESETS: Array<{
   {
     key: "standard",
     icon: LayersIcon,
-    patch: { mode: "full", audio_count: 1, rounds: 1 },
+    patch: { mode: "standard", audio_count: 1, rounds: 1 },
   },
   {
     key: "audio_only",

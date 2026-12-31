@@ -40,7 +40,7 @@ export const TAB_ALIASES: Record<string, TabId> = {
   actions: "overview",
 }
 
-export const MODES: TestMode[] = ["adaptive", "full", "audio_only", "fingerprint_only"]
+export const MODES: TestMode[] = ["standard", "adaptive", "full", "audio_only", "fingerprint_only"]
 export const ACTIONS: ActionMode[] = ["record", "alert"]
 export const MISSED: MissedPolicy[] = ["skip", "once"]
 
@@ -143,7 +143,7 @@ export const TEST_PRESETS: Record<
   Exclude<PresetKey, "custom">,
   Pick<TestConfig, "mode" | "rounds" | "audio_count">
 > = {
-  standard: { mode: "full", rounds: 1, audio_count: 1 },
+  standard: { mode: "standard", rounds: 1, audio_count: 1 },
   audio_only: { mode: "audio_only", rounds: 1, audio_count: 1 },
   fingerprint_only: { mode: "fingerprint_only", rounds: 1, audio_count: 1 },
 }

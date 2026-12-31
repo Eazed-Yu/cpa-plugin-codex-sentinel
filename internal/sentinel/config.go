@@ -16,7 +16,7 @@ var modelPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,159}$`)
 func between(n, lo, hi int) bool { return lo <= n && n <= hi }
 func (t Test) valid() bool {
 	switch t.Mode {
-	case "adaptive", "full", "audio_only", "fingerprint_only":
+	case "adaptive", "standard", "full", "audio_only", "fingerprint_only":
 	default:
 		return false
 	}

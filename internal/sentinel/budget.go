@@ -13,6 +13,12 @@ func (t Test) calls(c Config) int {
 	if t.Mode == "question" {
 		return 1
 	}
+	if t.Mode == "standard" {
+		if t.AudioModel == "" || !slices.Contains(c.AudioModels, t.AudioModel) {
+			return 0
+		}
+		return t.AudioCount
+	}
 	n := 0
 	if t.Mode != "fingerprint_only" && slices.Contains(c.AudioModels, t.AudioModel) {
 		n = t.AudioCount
@@ -86,6 +92,25 @@ func (a *App) release(id string) {
 	defer a.mu.Unlock()
 	delete(a.holds, id)
 	a.notifyBudget()
+}
+
+func (a *App) extendHold(id string, limit, n int) bool {
+	if n < 1 {
+		return true
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.holds[id]; !ok {
+		return false
+	}
+	if limit > 0 {
+		used, err := a.requestsToday()
+		if err != nil || used+a.held()+n > limit {
+			return false
+		}
+	}
+	a.holds[id] += n
+	return true
 }
 
 // An optional replacement must never consume another slot's reservation.

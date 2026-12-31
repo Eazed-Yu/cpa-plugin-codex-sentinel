@@ -98,6 +98,7 @@ export const zhCN = {
     },
     mode: {
       question: "问答匹配",
+      standard: "标准",
       adaptive: "智能",
       full: "全面",
       audio_only: "仅音频",
@@ -325,13 +326,14 @@ export const zhCN = {
       custom: { title: "自定义", desc: "自选模式与轮数", cost: "自定义" },
     },
     manualPreset: {
-      standard: { title: "标准", desc: "1 次音频 + 1 轮指纹", cost: "1+3 次" },
+      standard: { title: "标准", desc: "先测 1 次音频，失败后最多再做 3 次指纹", cost: "1 次 + 最多 3 次" },
       audio_only: { title: "仅音频", desc: "1 次音频挑战", cost: "1 次" },
       fingerprint_only: { title: "仅指纹", desc: "1 轮指纹", cost: "3 次" },
       custom: { title: "自定义", desc: "自选方式、模型和采样次数", cost: "自定义" },
     },
     savedPresetDesc: "已保存的检测配置",
     modeDetail: {
+      standard: "先测音频，失败后才查指纹",
       question: "问答匹配",
       adaptive: "先音频，可疑时查指纹",
       full: "音频与指纹全测",

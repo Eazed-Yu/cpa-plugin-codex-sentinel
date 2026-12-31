@@ -100,6 +100,7 @@ export const en: Messages = {
     },
     mode: {
       question: "Q&A",
+      standard: "Standard",
       adaptive: "Smart",
       full: "Full",
       audio_only: "Audio",
@@ -327,13 +328,14 @@ export const en: Messages = {
       custom: { title: "Custom", desc: "Custom method & rounds", cost: "Custom" },
     },
     manualPreset: {
-      standard: { title: "Standard", desc: "1 audio sample + 1 fingerprint round", cost: "1+3 calls" },
+      standard: { title: "Standard", desc: "1 audio sample, then up to 3 fingerprint calls only if it fails", cost: "1 + up to 3 calls" },
       audio_only: { title: "Audio only", desc: "1 audio challenge", cost: "1 call" },
       fingerprint_only: { title: "Fingerprint only", desc: "1 fingerprint round", cost: "3 calls" },
       custom: { title: "Custom", desc: "Choose the method, model and sample counts", cost: "Custom" },
     },
     savedPresetDesc: "Saved check setup",
     modeDetail: {
+      standard: "Audio first, fingerprint only after failure",
       question: "Q&A",
       adaptive: "Audio first, fingerprint if needed",
       full: "Audio + fingerprint",

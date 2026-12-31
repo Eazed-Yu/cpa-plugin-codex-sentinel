@@ -8,9 +8,9 @@ A native Linux plugin for **CLIProxyAPI v8.1.40**. Open **Codex 智能巡检** i
 
 ## Install
 
-[Download 0.6.2 and checksums](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/tag/0.6.2) · [Build status](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
+[Download 0.6.3 and checksums](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/tag/0.6.3) · [Build status](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
 
-Verify `cpa-codex-sentinel_0.6.2_linux_amd64.zip` or `cpa-codex-sentinel_0.6.2_linux_arm64.zip` against `checksums.txt`. Extract `cpa-codex-sentinel.so` into a trusted plugin directory separate from your credentials. Merge the following into CPA's configuration, preserving management authentication, existing plugins and routing.
+Verify `cpa-codex-sentinel_0.6.3_linux_amd64.zip` or `cpa-codex-sentinel_0.6.3_linux_arm64.zip` against `checksums.txt`. Extract `cpa-codex-sentinel.so` into a trusted plugin directory separate from your credentials. Merge the following into CPA's configuration, preserving management authentication, existing plugins and routing.
 
 ```yaml
 config-version: 8
@@ -62,10 +62,10 @@ make tools
 export PATH="$HOME/.local/bin:$PATH"
 make web-install && make web
 go test ./... && go test -race ./... && go vet ./...
-make dist VERSION=0.6.2
+make dist VERSION=0.6.3
 (cd dist && sha256sum -c checksums.txt)
 ```
 
-The release tag is `0.6.2` without a `v` prefix. Release assets include Linux amd64 and arm64 ZIPs plus `checksums.txt`. Publishing does not automatically submit the plugin to the store.
+The release tag is `0.6.3` without a `v` prefix. Release assets include Linux amd64 and arm64 ZIPs plus `checksums.txt`. Publishing does not automatically submit the plugin to the store.
 
 [Architecture](docs/architecture.md) · [ABI](docs/abi.md) · [Compatibility](docs/compatibility.md) · [Third-party notices](docs/third-party.md)
