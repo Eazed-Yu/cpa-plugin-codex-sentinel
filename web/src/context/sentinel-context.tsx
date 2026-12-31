@@ -15,6 +15,7 @@ import {
   store,
 } from "@/lib/cpa-auth"
 import {
+  audioAllowed,
   arr,
   buildTest,
   canCheckAccount,
@@ -22,12 +23,12 @@ import {
   fmtClock,
   int,
   modelNameIssue,
+  manualStandardTest,
   normalizeAccount,
   normalizeAudit,
   normalizeConfig,
   normalizeJob,
   normalizePlan,
-  normalizeTest,
   num,
   planAccounts,
   runBudgetNote,
@@ -293,7 +294,7 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
   const [jobsAll, setJobsAll] = React.useState(false)
   const [settingsConcurrencyDirty, setSettingsConcurrencyDirty] = React.useState(false)
 
-  const [manualTest, setManualTest] = React.useState<TestConfig>(() => normalizeTest(null))
+  const [manualTest, setManualTest] = React.useState<TestConfig>(() => manualStandardTest(null))
   const [manualTestTouched, setManualTestTouched] = React.useState(false)
   const [manualSelection, setManualSelection] = React.useState<Set<string>>(() => new Set())
 
@@ -578,7 +579,7 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
     })
 
     if (!manualTestTouchedRef.current) {
-      setManualTest(normalizeTest(nextConfig.test))
+      setManualTest(manualStandardTest(nextConfig.test))
     }
   }, [])
 
@@ -1049,6 +1050,11 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
         toast.error(issue)
         return
       }
+      const audioRequired = !isQuestion && test.mode !== "fingerprint_only"
+      if (audioRequired && !audioAllowed(cfg.audio_models, test.audio_model)) {
+        toast.error(m.manual.cost.audioUnavailable)
+        return
+      }
       const maxCalls = list.length * testCalls(test, cfg.audio_models).max
       if (!maxCalls) {
         toast.error(m.manual.cost.disabled)
@@ -1083,7 +1089,7 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
   )
 
   const resetManualTest = React.useCallback(() => {
-    setManualTest(normalizeTest(configRef.current.test))
+    setManualTest(manualStandardTest(configRef.current.test))
     setManualTestTouched(false)
     toast.info(getMessages(langRef.current).jobs.toast.defaultsRestored)
   }, [])

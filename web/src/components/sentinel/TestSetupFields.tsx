@@ -1,13 +1,16 @@
 import * as React from "react"
 import {
+  FingerprintIcon,
   LayersIcon,
-  RegexIcon,
+  SaveIcon,
   SlidersHorizontalIcon,
-  SparklesIcon,
-  ZapIcon,
+  Trash2Icon,
+  Volume2Icon,
 } from "lucide-react"
+import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import {
   Field,
   FieldContent,
@@ -29,10 +32,17 @@ import { QuestionFields, emptyQuestion } from "@/components/sentinel/QuestionFie
 import { HelpTip, TipWrapper } from "@/components/sentinel/HelpTip"
 import { ToneBadge } from "@/components/sentinel/StatusBadge"
 import { useSentinel } from "@/context/sentinel-context"
-import { testCalls, testPreset, uniqueValues } from "@/lib/format"
+import { AuthError } from "@/lib/api"
+import {
+  audioAllowed,
+  testCalls,
+  testPreset,
+  uniqueValues,
+} from "@/lib/format"
+import { friendlyError } from "@/lib/i18n"
+import { MODES, TEST_PRESETS, fmtMsg } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
-import { MODES, PRESET_ORDER, TEST_PRESETS, fmtMsg } from "@/lib/i18n"
-import type { PresetKey, TestConfig, TestMode } from "@/types/api"
+import type { PresetKey, Question, TestConfig, TestMode } from "@/types/api"
 
 export interface EditableTest {
   question?: TestConfig["question"]
@@ -43,13 +53,168 @@ export interface EditableTest {
   rounds: number | ""
 }
 
-type SetupPreset = PresetKey | "question"
-const PRESET_ICONS: Record<SetupPreset, React.ComponentType<{ className?: string }>> = {
-  question: RegexIcon,
-  smart: SparklesIcon,
-  quick: ZapIcon,
-  full: LayersIcon,
-  custom: SlidersHorizontalIcon,
+type ManualBuiltinPreset = "standard" | "audio_only" | "fingerprint_only" | "custom"
+type SetupPreset = PresetKey | ManualBuiltinPreset | `saved:${string}`
+
+interface SavedManualPreset {
+  name: string
+  test: TestConfig
+}
+
+const MANUAL_STORAGE_KEY = "cpa-codex-sentinel:manual-presets:v1"
+const LEGACY_QUESTION_STORAGE_KEY = "cpa-codex-sentinel:questions:v1"
+const METHODS = ["contains", "exact", "regex"] as const
+const MANUAL_PRESETS: Array<{
+  key: Exclude<ManualBuiltinPreset, "custom">
+  icon: React.ComponentType<{ className?: string }>
+  patch: Pick<TestConfig, "mode" | "rounds" | "audio_count">
+}> = [
+  {
+    key: "standard",
+    icon: LayersIcon,
+    patch: { mode: "full", audio_count: 1, rounds: 1 },
+  },
+  {
+    key: "audio_only",
+    icon: Volume2Icon,
+    patch: { mode: "audio_only", audio_count: 1, rounds: 1 },
+  },
+  {
+    key: "fingerprint_only",
+    icon: FingerprintIcon,
+    patch: { mode: "fingerprint_only", audio_count: 1, rounds: 1 },
+  },
+]
+
+function readQuestion(raw: unknown): Question | undefined {
+  if (!raw || typeof raw !== "object") return undefined
+  const item = raw as Record<string, unknown>
+  if (
+    typeof item.name !== "string" ||
+    typeof item.prompt !== "string" ||
+    typeof item.pattern !== "string" ||
+    !METHODS.includes(item.match as (typeof METHODS)[number]) ||
+    typeof item.ignore_case !== "boolean"
+  ) {
+    return undefined
+  }
+  return {
+    name: item.name,
+    prompt: item.prompt,
+    match: item.match as Question["match"],
+    pattern: item.pattern,
+    ignore_case: item.ignore_case,
+  }
+}
+
+function readSavedTest(raw: unknown): TestConfig | undefined {
+  if (!raw || typeof raw !== "object") return undefined
+  const item = raw as Record<string, unknown>
+  const modes: TestMode[] = [...MODES, "question"]
+  if (!modes.includes(item.mode as TestMode)) return undefined
+  if (typeof item.model !== "string" || typeof item.audio_model !== "string") {
+    return undefined
+  }
+  const audioCount = Number(item.audio_count)
+  const rounds = Number(item.rounds)
+  if (!Number.isInteger(audioCount) || audioCount < 1 || audioCount > 10) {
+    return undefined
+  }
+  if (!Number.isInteger(rounds) || rounds < 1 || rounds > 12) return undefined
+  const question = readQuestion(item.question)
+  if (item.mode === "question" && !question) return undefined
+  return {
+    mode: item.mode as TestMode,
+    model: item.model,
+    audio_model: item.audio_model,
+    audio_count: audioCount,
+    rounds,
+    ...(question ? { question } : {}),
+  }
+}
+
+function readManualPresets(): SavedManualPreset[] {
+  const result = new Map<string, SavedManualPreset>()
+  try {
+    const current = JSON.parse(localStorage.getItem(MANUAL_STORAGE_KEY) || "[]")
+    if (Array.isArray(current)) {
+      for (const raw of current) {
+        if (!raw || typeof raw !== "object") continue
+        const item = raw as Record<string, unknown>
+        const name = typeof item.name === "string" ? item.name.trim() : ""
+        const test = readSavedTest(item.test)
+        if (name && test) result.set(name, { name, test })
+      }
+    }
+
+    const legacy = JSON.parse(
+      localStorage.getItem(LEGACY_QUESTION_STORAGE_KEY) || "[]"
+    )
+    if (Array.isArray(legacy)) {
+      for (const raw of legacy) {
+        const question = readQuestion(raw)
+        const name = question?.name.trim() || ""
+        if (!name || result.has(name)) continue
+        result.set(name, {
+          name,
+          test: {
+            mode: "question",
+            model: "",
+            audio_model: "",
+            audio_count: 1,
+            rounds: 1,
+            question,
+          },
+        })
+      }
+    }
+  } catch {
+    // Storage may be unavailable in an embedded panel. One-off runs still work.
+  }
+  return Array.from(result.values())
+}
+
+function saveManualPresets(presets: SavedManualPreset[]): boolean {
+  try {
+    localStorage.setItem(MANUAL_STORAGE_KEY, JSON.stringify(presets))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function asTestConfig(value: EditableTest): TestConfig {
+  return {
+    mode: value.mode,
+    audio_model: value.audio_model,
+    model: value.model,
+    audio_count: value.audio_count === "" ? 1 : Number(value.audio_count),
+    rounds: value.rounds === "" ? 1 : Number(value.rounds),
+    ...(value.question ? { question: value.question } : {}),
+  }
+}
+
+function matchesManualPreset(
+  value: TestConfig,
+  patch: Pick<TestConfig, "mode" | "rounds" | "audio_count">
+): boolean {
+  return (
+    value.mode === patch.mode &&
+    value.rounds === patch.rounds &&
+    value.audio_count === patch.audio_count &&
+    !value.question
+  )
+}
+
+function manualCostLabel(
+  test: TestConfig,
+  audioModels: string[],
+  fallback: string
+): string {
+  const cost = testCalls(test, audioModels)
+  return cost.max > 0
+    ? fmtMsg("{base}–{max}", { base: cost.base, max: cost.max })
+    : fallback
 }
 
 interface TestSetupFieldsProps {
@@ -71,20 +236,40 @@ export function TestSetupFields({
   onForceCustomChange,
   onChange,
 }: TestSetupFieldsProps) {
-  const { msg, models, requestsToday } = useSentinel()
+  const {
+    msg,
+    lang,
+    models,
+    requestsToday,
+    apiCall,
+    handleAuthLost,
+    confirm,
+  } = useSentinel()
+  const [savedPresets, setSavedPresets] = React.useState<SavedManualPreset[]>(() =>
+    scope === "manual" ? readManualPresets() : []
+  )
+  const [selectedSavedName, setSelectedSavedName] = React.useState("")
+  const [presetName, setPresetName] = React.useState("")
+  const [saving, setSaving] = React.useState(false)
 
-  const normalizedForPreset: TestConfig = {
-    mode: value.mode,
-    audio_model: value.audio_model,
-    model: value.model,
-    audio_count: value.audio_count === "" ? 1 : Number(value.audio_count),
-    rounds: value.rounds === "" ? 1 : Number(value.rounds),
-  }
-
-  const presets: SetupPreset[] = scope === "manual" ? [...PRESET_ORDER, "question"] : PRESET_ORDER
+  const normalizedForPreset = asTestConfig(value)
   const isQuestion = scope === "manual" && value.mode === "question"
-  const activePreset = isQuestion ? "question" : forceCustom ? "custom" : testPreset(normalizedForPreset)
+  const savedSelection = savedPresets.find((item) => item.name === selectedSavedName)
+  const activePreset: SetupPreset =
+    scope === "manual"
+      ? savedSelection
+        ? (`saved:${savedSelection.name}` as const)
+        : forceCustom || isQuestion
+          ? "custom"
+          : MANUAL_PRESETS.find((item) =>
+                matchesManualPreset(normalizedForPreset, item.patch)
+              )?.key ?? "custom"
+      : forceCustom
+        ? "custom"
+        : testPreset(normalizedForPreset)
   const isCustom = activePreset === "custom"
+  const showManualSaveControls =
+    scope === "manual" && (isCustom || Boolean(savedSelection))
 
   const bankSuggestions = React.useMemo(() => uniqueValues(models), [models])
   const audioSuggestions = React.useMemo(
@@ -92,15 +277,54 @@ export function TestSetupFields({
     [models, audioModels]
   )
 
+  const emitChange = (next: EditableTest, changedField: string) => {
+    if (scope === "manual" && changedField !== "preset") {
+      setSelectedSavedName("")
+      onForceCustomChange(true)
+    }
+    onChange(next, changedField)
+  }
+
   const handlePresetChange = (nextPreset: string) => {
-    if (nextPreset === "question" && scope === "manual") {
+    if (scope === "manual" && nextPreset.startsWith("saved:")) {
+      const name = nextPreset.slice("saved:".length)
+      const saved = savedPresets.find((item) => item.name === name)
+      if (!saved) return
+      setSelectedSavedName(name)
+      setPresetName(name)
       onForceCustomChange(false)
-      onChange({ ...value, mode: "question", question: value.question ?? emptyQuestion }, "preset")
+      onChange(
+        {
+          ...saved.test,
+          question: saved.test.question
+            ? { ...saved.test.question }
+            : undefined,
+        },
+        "preset"
+      )
       return
     }
+
+    if (scope === "manual") {
+      setSelectedSavedName("")
+      if (nextPreset === "custom") {
+        setPresetName("")
+        onForceCustomChange(true)
+        if (isQuestion) {
+          onChange({ ...value, mode: "fingerprint_only" }, "preset")
+        }
+        return
+      }
+      const builtin = MANUAL_PRESETS.find((item) => item.key === nextPreset)
+      if (!builtin) return
+      setPresetName("")
+      onForceCustomChange(false)
+      onChange({ ...value, ...builtin.patch, question: undefined }, "preset")
+      return
+    }
+
     if (nextPreset === "custom") {
       onForceCustomChange(true)
-      if (isQuestion) onChange({ ...value, mode: "fingerprint_only" }, "preset")
       return
     }
     const patch = TEST_PRESETS[nextPreset as Exclude<PresetKey, "custom">]
@@ -110,8 +334,8 @@ export function TestSetupFields({
   }
 
   const handleModelChange = (nextModel: string) => {
-    const followAudio = value.audio_model === value.model
-    onChange(
+    const followAudio = !value.audio_model || value.audio_model === value.model
+    emitChange(
       {
         ...value,
         model: nextModel,
@@ -121,14 +345,110 @@ export function TestSetupFields({
     )
   }
 
+  async function savePreset() {
+    const name = presetName.trim()
+    const question = value.mode === "question" ? value.question ?? emptyQuestion : value.question
+    if (!name) {
+      toast.error(msg.manual.question.nameRequired)
+      return
+    }
+    if (value.mode === "question" && (!question?.prompt.trim() || !question.pattern.trim())) {
+      toast.error(msg.manual.question.required)
+      return
+    }
+    setSaving(true)
+    try {
+      const nextQuestion =
+        value.mode === "question" && question
+          ? { ...question, name }
+          : question
+      if (value.mode === "question") {
+        await apiCall("validate_question", { question: nextQuestion })
+      }
+      const nextTest: TestConfig = {
+        ...asTestConfig(value),
+        ...(nextQuestion ? { question: nextQuestion } : { question: undefined }),
+      }
+      const existing = savedPresets.find((item) => item.name === name)
+      if (
+        existing &&
+        !(await confirm({
+          title: msg.manual.question.save,
+          message: fmtMsg(msg.manual.question.overwrite, { name }),
+        }))
+      ) {
+        return
+      }
+      const next = [
+        ...savedPresets.filter((item) => item.name !== name),
+        { name, test: nextTest },
+      ]
+      if (!saveManualPresets(next)) {
+        toast.error(msg.manual.question.unavailable)
+        return
+      }
+      setSavedPresets(next)
+      setSelectedSavedName(name)
+      setPresetName(name)
+      onForceCustomChange(false)
+      onChange(
+        {
+          ...value,
+          question: nextQuestion,
+        },
+        "preset"
+      )
+      toast.success(msg.manual.question.updated)
+    } catch (err) {
+      if (err instanceof AuthError) handleAuthLost(err.message)
+      else toast.error(friendlyError(lang, err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function removePreset() {
+    const name = selectedSavedName || presetName.trim()
+    if (!name || !savedPresets.some((item) => item.name === name)) return
+    if (
+      !(await confirm({
+        title: msg.manual.question.remove,
+        message: fmtMsg(msg.manual.question.removeConfirm, { name }),
+        danger: true,
+      }))
+    ) {
+      return
+    }
+    const next = savedPresets.filter((item) => item.name !== name)
+    if (!saveManualPresets(next)) {
+      toast.error(msg.manual.question.unavailable)
+      return
+    }
+    setSavedPresets(next)
+    setSelectedSavedName("")
+    setPresetName("")
+    toast.success(msg.manual.question.updated)
+  }
+
   const idPrefix = `${scope}-`
   const modelListId = `dl-models-${scope}`
   const audioListId = `dl-audio-${scope}`
   const showAudioModel = !isQuestion && (isCustom || value.model !== value.audio_model)
+  const modes = scope === "manual" ? [...MODES, "question" as const] : MODES
 
   const cost = testCalls(normalizedForPreset, audioModels)
   const remaining = Math.max(0, budgetLimit - requestsToday)
   const budgetLow = budgetLimit > 0 && remaining < cost.base
+  const audioRequired = !isQuestion && value.mode !== "fingerprint_only"
+  const audioUnavailable = audioRequired && !audioAllowed(audioModels, value.audio_model)
+  const presetItems: SetupPreset[] =
+    scope === "manual"
+      ? [
+          ...MANUAL_PRESETS.map((item) => item.key),
+          "custom",
+          ...savedPresets.map((item) => `saved:${item.name}` as const),
+        ]
+      : ["smart", "quick", "full", "custom"]
 
   return (
     <FieldGroup className="gap-3.5">
@@ -136,23 +456,42 @@ export function TestSetupFields({
         value={activePreset}
         onValueChange={handlePresetChange}
         aria-label={msg.manual.methodTitle}
-        className={cn("grid grid-cols-2 gap-2", scope === "manual" ? "lg:grid-cols-5" : "lg:grid-cols-4")}
+        className={cn(
+          "grid grid-cols-2 gap-2",
+          scope === "manual" ? "lg:grid-cols-4" : "lg:grid-cols-4"
+        )}
       >
-        {presets.map((preset) => {
-          const Icon = PRESET_ICONS[preset]
-          const meta = msg.manual.preset[preset]
+        {presetItems.map((preset) => {
           const itemId = `${idPrefix}preset-${preset}`
+          const builtin = MANUAL_PRESETS.find((item) => item.key === preset)
+          const saved = typeof preset === "string" && preset.startsWith("saved:")
+            ? savedPresets.find((item) => item.name === preset.slice("saved:".length))
+            : undefined
+          const key = builtin?.key ?? (saved ? "custom" : preset)
+          const Icon = builtin?.icon ?? SlidersHorizontalIcon
+          const meta =
+            scope === "manual"
+              ? msg.manual.manualPreset[key as ManualBuiltinPreset]
+              : msg.manual.preset[key as PresetKey]
+          const title = saved?.name ?? meta.title
+          const desc = saved ? msg.manual.savedPresetDesc : meta.desc
+          const costText = saved
+            ? manualCostLabel(saved.test, audioModels, msg.manual.cost.disabled)
+            : meta.cost
           return (
-            <TipWrapper key={preset} text={meta.desc}>
+            <TipWrapper key={preset} text={desc}>
               <FieldLabel htmlFor={itemId} className="cursor-pointer">
                 <Field orientation="horizontal" className="items-center">
                   <FieldContent className="gap-1">
                     <FieldTitle className="text-[13px] font-semibold">
                       <Icon className="size-3.5 text-muted-foreground" />
-                      <span>{meta.title}</span>
+                      <span className="truncate">{title}</span>
                     </FieldTitle>
-                    <Badge variant="neutral" className="h-4.5 px-1.5 font-mono text-[10.5px]">
-                      {meta.cost}
+                    <Badge
+                      variant="neutral"
+                      className="h-4.5 px-1.5 font-mono text-[10.5px]"
+                    >
+                      {costText}
                     </Badge>
                   </FieldContent>
                   <RadioGroupItem id={itemId} value={preset} />
@@ -194,17 +533,26 @@ export function TestSetupFields({
               </FieldLabel>
               <Select
                 value={value.mode}
-                onValueChange={(nextMode) => {
-                  onForceCustomChange(true)
-                  onChange({ ...value, mode: nextMode as TestMode }, "mode")
-                }}
+                onValueChange={(nextMode) =>
+                  emitChange(
+                    {
+                      ...value,
+                      mode: nextMode as TestMode,
+                      question:
+                        nextMode === "question"
+                          ? value.question ?? emptyQuestion
+                          : value.question,
+                    },
+                    "mode"
+                  )
+                }
               >
                 <SelectTrigger id={`${idPrefix}mode`} className="w-full bg-field-bg">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    {MODES.map((m) => (
+                    {modes.map((m) => (
                       <SelectItem key={m} value={m}>
                         {msg.manual.modeDetail[m]}
                       </SelectItem>
@@ -214,63 +562,65 @@ export function TestSetupFields({
               </Select>
             </Field>
 
-            <Field>
-              <FieldLabel
-                htmlFor={`${idPrefix}rounds`}
-                className="text-xs font-semibold text-muted-foreground"
-              >
-                <span>{msg.manual.fields.rounds}</span>
-                <HelpTip text={msg.manual.fields.roundsTip} />
-              </FieldLabel>
-              <Input
-                id={`${idPrefix}rounds`}
-                type="number"
-                className="bg-field-bg font-mono"
-                min={1}
-                max={12}
-                step={1}
-                value={value.rounds}
-                onChange={(e) => {
-                  onForceCustomChange(true)
-                  onChange(
-                    {
-                      ...value,
-                      rounds: e.target.value === "" ? "" : Number(e.target.value),
-                    },
-                    "rounds"
-                  )
-                }}
-              />
-            </Field>
+            {!isQuestion && (
+              <>
+                <Field>
+                  <FieldLabel
+                    htmlFor={`${idPrefix}rounds`}
+                    className="text-xs font-semibold text-muted-foreground"
+                  >
+                    <span>{msg.manual.fields.rounds}</span>
+                    <HelpTip text={msg.manual.fields.roundsTip} />
+                  </FieldLabel>
+                  <Input
+                    id={`${idPrefix}rounds`}
+                    type="number"
+                    className="bg-field-bg font-mono"
+                    min={1}
+                    max={12}
+                    step={1}
+                    value={value.rounds}
+                    onChange={(e) =>
+                      emitChange(
+                        {
+                          ...value,
+                          rounds: e.target.value === "" ? "" : Number(e.target.value),
+                        },
+                        "rounds"
+                      )
+                    }
+                  />
+                </Field>
 
-            <Field>
-              <FieldLabel
-                htmlFor={`${idPrefix}audio_count`}
-                className="text-xs font-semibold text-muted-foreground"
-              >
-                <span>{msg.manual.fields.audioCount}</span>
-                <HelpTip text={msg.manual.fields.audioCountTip} />
-              </FieldLabel>
-              <Input
-                id={`${idPrefix}audio_count`}
-                type="number"
-                className="bg-field-bg font-mono"
-                min={1}
-                max={10}
-                step={1}
-                value={value.audio_count}
-                onChange={(e) => {
-                  onForceCustomChange(true)
-                  onChange(
-                    {
-                      ...value,
-                      audio_count: e.target.value === "" ? "" : Number(e.target.value),
-                    },
-                    "audio_count"
-                  )
-                }}
-              />
-            </Field>
+                <Field>
+                  <FieldLabel
+                    htmlFor={`${idPrefix}audio_count`}
+                    className="text-xs font-semibold text-muted-foreground"
+                  >
+                    <span>{msg.manual.fields.audioCount}</span>
+                    <HelpTip text={msg.manual.fields.audioCountTip} />
+                  </FieldLabel>
+                  <Input
+                    id={`${idPrefix}audio_count`}
+                    type="number"
+                    className="bg-field-bg font-mono"
+                    min={1}
+                    max={10}
+                    step={1}
+                    value={value.audio_count}
+                    onChange={(e) =>
+                      emitChange(
+                        {
+                          ...value,
+                          audio_count: e.target.value === "" ? "" : Number(e.target.value),
+                        },
+                        "audio_count"
+                      )
+                    }
+                  />
+                </Field>
+              </>
+            )}
           </>
         )}
 
@@ -290,7 +640,7 @@ export function TestSetupFields({
               value={value.audio_model}
               autoComplete="off"
               onChange={(e) =>
-                onChange({ ...value, audio_model: e.target.value }, "audio_model")
+                emitChange({ ...value, audio_model: e.target.value }, "audio_model")
               }
             />
           </Field>
@@ -300,11 +650,58 @@ export function TestSetupFields({
       {isQuestion && (
         <QuestionFields
           value={value.question ?? emptyQuestion}
-          onChange={(question) => onChange({ ...value, question }, "question")}
+          onChange={(question) => emitChange({ ...value, question }, "question")}
         />
       )}
 
-      {/* Visual cost & quota tag strip (replaces verbose prose) */}
+      {showManualSaveControls && (
+        <FieldGroup className="grid items-end gap-2 sm:grid-cols-[1fr_auto_auto]">
+          <Field>
+            <FieldLabel htmlFor="manual-preset-name">
+              {msg.manual.question.name}
+            </FieldLabel>
+            <Input
+              id="manual-preset-name"
+              maxLength={48}
+              value={presetName}
+              placeholder={msg.manual.question.optional}
+              onChange={(event) => {
+                setPresetName(event.target.value)
+                if (selectedSavedName) setSelectedSavedName("")
+                onForceCustomChange(true)
+              }}
+            />
+          </Field>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={saving || !presetName.trim()}
+            onClick={() => void savePreset()}
+          >
+            <SaveIcon data-icon="inline-start" />
+            {msg.manual.question.save}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={saving || !selectedSavedName}
+            onClick={() => void removePreset()}
+          >
+            <Trash2Icon data-icon="inline-start" />
+            {msg.manual.question.remove}
+          </Button>
+        </FieldGroup>
+      )}
+
+      {audioUnavailable && (
+        <ToneBadge
+          text={msg.manual.cost.audioUnavailable}
+          tone="danger"
+          dot
+          help={msg.manual.fields.audioModelTip}
+        />
+      )}
+
       <div className="flex flex-wrap items-center gap-1.5" aria-live="polite">
         {!cost.max ? (
           <ToneBadge text={msg.manual.cost.disabled} tone="warning" dot />

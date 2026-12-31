@@ -94,6 +94,16 @@ export function normalizeTest(raw: Partial<TestConfig> | null | undefined): Test
   }
 }
 
+export function manualStandardTest(raw: Partial<TestConfig> | null | undefined): TestConfig {
+  const source = normalizeTest(raw)
+  return {
+    ...source,
+    mode: "full",
+    audio_count: 1,
+    rounds: 1,
+  }
+}
+
 export function normalizeAliases(raw: unknown): Record<string, string> {
   const out: Record<string, string> = {}
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
@@ -410,7 +420,9 @@ export function validateTest(lang: Lang, test: Partial<TestConfig>): string {
   const modelIssue = modelNameIssue(lang, test.model)
   if (modelIssue) return `${m.manual.fields.targetModel}: ${modelIssue}`
   const audioIssue = modelNameIssue(lang, test.audio_model)
-  if (audioIssue) return `${m.manual.fields.audioModel}: ${audioIssue}`
+  if (test.mode !== "fingerprint_only" && test.mode !== "question" && audioIssue) {
+    return `${m.manual.fields.audioModel}: ${audioIssue}`
+  }
   return ""
 }
 

@@ -59,6 +59,25 @@ func TestParallelProgressIsolation(t *testing.T) {
 	}
 }
 
+func TestProgressRetainsRetryAndRecoveredSample(t *testing.T) {
+	tr := &tracker{}
+	failed := evidence{Result: Result{Account: "a", Error: "timeout", Verdict: "error"}, samples: []Sample{
+		{Kind: "audio", Attempt: 1, Error: "timeout", Outcome: "error"},
+	}}
+	tr.publish(failed, "audio", nil)
+	recovered := evidence{Result: Result{Account: "a", Verdict: "screened"}, samples: []Sample{
+		failed.samples[0], {Kind: "audio", Attempt: 2, Outcome: "correct"},
+	}}
+	tr.publish(recovered, "done", nil)
+	p := tr.snapshot()
+	if p.Error != "" || p.Verdict != "screened" || len(p.Samples) != 2 {
+		t.Fatalf("progress result = %+v samples=%d", p.Result, len(p.Samples))
+	}
+	if p.Samples[0].Error != "timeout" || p.Samples[0].Attempt != 1 || p.Samples[1].Outcome != "correct" || p.Samples[1].Attempt != 2 {
+		t.Fatalf("progress retry samples = %+v", p.Samples)
+	}
+}
+
 func TestRestoredProgressRedactsSamplesAndRetainsOlderRunningJob(t *testing.T) {
 	a := evidenceDB(t)
 	old := Job{ID: "active", Status: "running", Total: 1}

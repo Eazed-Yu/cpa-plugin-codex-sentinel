@@ -80,6 +80,56 @@ func TestRetryFingerprintStage(t *testing.T) {
 	}
 }
 
+func TestManualRetryEligibility(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		job    string
+		sample Sample
+		want   bool
+	}{
+		{"transient audio failure", "manual", Sample{Kind: "audio", Error: "timeout"}, true},
+		{"invalid fingerprint", "manual", Sample{Kind: "fingerprint", Outcome: "invalid"}, true},
+		{"valid audio anomaly", "manual", Sample{Kind: "audio", Outcome: "unheard"}, false},
+		{"rate limit", "manual", Sample{Kind: "fingerprint", Error: "http_429"}, false},
+		{"permission", "manual", Sample{Kind: "fingerprint", Error: "http_403"}, false},
+		{"identity change", "manual", Sample{Kind: "audio", Error: "config_changed"}, false},
+		{"cancelled", "manual", Sample{Kind: "audio", Error: "cancelled"}, false},
+		{"budget", "manual", Sample{Kind: "audio", Error: "budget"}, false},
+		{"scheduled transient failure", "plan", Sample{Kind: "audio", Error: "timeout"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := canRetryManual(Job{Source: tc.job}, tc.sample); got != tc.want {
+				t.Fatalf("canRetryManual(%q, %+v) = %v, want %v", tc.job, tc.sample, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRetryEvidenceKeepsFailureAndClearsRecoveredResultError(t *testing.T) {
+	a := evidenceDB(t)
+	job := Job{ID: "retry-job"}
+	if _, err := a.db.Exec("INSERT INTO jobs VALUES(?,?,?)", job.ID, 1, encode(job)); err != nil {
+		t.Fatal(err)
+	}
+	r := evidence{Result: Result{ID: "retry-result", Job: job.ID, Account: "account", Verdict: "inconclusive"}}
+	r.add(Sample{Kind: "audio", Attempt: 1, Error: "timeout"}, true)
+	r.add(Sample{Kind: "audio", Attempt: 2, Outcome: "correct"}, true)
+	r.clearSampleFailure()
+	if r.Error != "" || r.Requests != 2 || len(r.samples) != 2 {
+		t.Fatalf("recovered result state = %+v samples=%d", r.Result, len(r.samples))
+	}
+	if err := a.persist(r, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := many[Sample](a.db, "SELECT data FROM samples WHERE result=? ORDER BY rowid", r.ID)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("stored retry evidence = %d %v", len(rows), err)
+	}
+	if rows[0].Error != "timeout" || rows[0].Attempt != 1 || rows[1].Outcome != "correct" || rows[1].Attempt != 2 {
+		t.Fatalf("stored retry evidence = %+v", rows)
+	}
+}
+
 func TestRoundIsolationAndConservativeRanking(t *testing.T) {
 	c := defaults()
 	for _, tc := range []struct {

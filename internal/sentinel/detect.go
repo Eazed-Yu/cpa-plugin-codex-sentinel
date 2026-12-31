@@ -106,6 +106,31 @@ func needFP(t Test, c Config, audio string, streak int) bool {
 	}
 	return audio != "correct" || c.Period > 0 && (streak+1)%c.Period == 0
 }
+
+// A manual screen may spend one optional request on a failed sample. A
+// completed anomalous answer is evidence and never enters this path.
+func retryableManualFailure(s Sample) bool {
+	if s.Error == "" {
+		return false
+	}
+	switch s.Error {
+	case "cancelled", "config_changed", "routing_mismatch", "budget", "http_401", "http_403", "http_429",
+		"permission_denied", "unauthorized", "forbidden":
+		return false
+	default:
+		return true
+	}
+}
+
+func canRetryManual(j Job, s Sample) bool {
+	return j.Source == "manual" && (retryableManualFailure(s) || s.Kind == "fingerprint" && s.Outcome == "invalid")
+}
+
+func (r *evidence) clearSampleFailure() {
+	r.Error, r.Reason = "", ""
+	r.Verdict = "inconclusive"
+}
+
 func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank *fingerprint.Bank) (r evidence) {
 	start := time.Now()
 	c, opt := snap.Config, snap.Test
@@ -149,6 +174,7 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 		return
 	}
 	var audioFailure string
+	retryUsed := false
 	if opt.Mode != "fingerprint_only" {
 		r.Model = opt.AudioModel
 		if !slices.Contains(c.AudioModels, opt.AudioModel) {
@@ -158,25 +184,52 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 		} else {
 			r.Audio = "correct"
 			for slot := range opt.AudioCount {
-				s := Sample{Kind: "audio", Model: opt.AudioModel, Challenge: tones(), Slot: slot + 1}
-				t.watch.publish(r, "audio", &s)
-				answer, called := a.probe(ctx, t, c, &s)
-				if s.Error == "" && s.Outcome == "" {
-					s.Outcome, s.Answer = audioOutcome(s.Challenge, answer)
+				challenge := tones()
+				var audioError string
+				var audioOutcomeValue string
+				for attempt := 1; ; attempt++ {
+					attemptNumber := 0
+					if j.Source == "manual" {
+						attemptNumber = attempt
+					}
+					s := Sample{Kind: "audio", Model: opt.AudioModel, Challenge: challenge, Slot: slot + 1, Attempt: attemptNumber}
+					t.watch.publish(r, "audio", &s)
+					answer, called := a.probe(ctx, t, c, &s)
+					if s.Error == "" && s.Outcome == "" {
+						s.Outcome, s.Answer = audioOutcome(challenge, answer)
+					}
+					// A budget refusal for the optional attempt is not a second
+					// sample and must not replace the original failure evidence.
+					if attempt > 1 && !called && s.Error == "budget" {
+						break
+					}
+					r.add(s, called)
+					if s.Error == "" {
+						if attempt > 1 {
+							r.clearSampleFailure()
+						}
+						audioOutcomeValue = s.Outcome
+						audioError = ""
+						break
+					}
+					audioError = s.Error
+					if retryUsed || !canRetryManual(j, s) {
+						break
+					}
+					retryUsed = true
 				}
-				r.add(s, called)
-				if s.Error != "" {
+				if audioError != "" {
 					r.Audio = "error"
-					if opt.Mode == "full" && s.Error != "routing_mismatch" && s.Error != "config_changed" && s.Error != "budget" && ctx.Err() == nil {
-						audioFailure = s.Error
+					if opt.Mode == "full" && audioError != "routing_mismatch" && audioError != "config_changed" && audioError != "budget" && ctx.Err() == nil {
+						audioFailure = audioError
 						break
 					}
 					return
 				}
-				if s.Outcome != "correct" {
-					r.Audio = s.Outcome
+				if audioOutcomeValue != "correct" {
+					r.Audio = audioOutcomeValue
 				}
-				if s.Outcome == "unsupported" {
+				if audioOutcomeValue == "unsupported" {
 					break
 				}
 			}
@@ -219,6 +272,7 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 	for round := 1; round <= opt.Rounds; round++ {
 		var samples []fingerprint.Sample
 		for slot, p := range fingerprint.Generate() {
+			var previousError string
 			for attempt := 1; ; attempt++ {
 				if ctx.Err() != nil {
 					return
@@ -243,17 +297,40 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 				// No spare budget for the optional replacement. Continue with
 				// the remaining slots and preserve their original grouping.
 				if attempt > 1 && !called && s.Error == "budget" {
+					if previousError != "" {
+						r.Rounds = append(r.Rounds, Round{Round: round, Valid: len(samples), Error: previousError})
+						return
+					}
 					break
 				}
 				r.add(s, called)
 				if s.Error != "" {
+					previousError = s.Error
+					if !retryUsed && canRetryManual(j, s) {
+						retryUsed = true
+						continue
+					}
 					r.Rounds = append(r.Rounds, Round{Round: round, Valid: len(samples), Error: s.Error})
 					return
+				}
+				if attempt > 1 {
+					r.clearSampleFailure()
 				}
 				if s.Outcome == "accepted" || !replacement {
 					break
 				}
-				replacement = false
+				if j.Source == "manual" {
+					if !retryUsed && canRetryManual(j, s) {
+						retryUsed = true
+						replacement = false
+						continue
+					}
+				} else if s.Outcome == "invalid" {
+					// Preserve the original plan/scheduled replacement behavior.
+					replacement = false
+					continue
+				}
+				break
 			}
 		}
 		t.watch.publish(r, "scoring", nil)

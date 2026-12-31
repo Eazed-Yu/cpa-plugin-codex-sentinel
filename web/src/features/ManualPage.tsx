@@ -39,13 +39,12 @@ import {
   testCalls,
   uniqueValues,
 } from "@/lib/format"
-import { fmtMsg, labelOf, toneOf } from "@/lib/i18n"
+import { fmtMsg, toneOf } from "@/lib/i18n"
 
 const ALL_SUBS_VALUE = "__all__"
 
 export function ManualPage() {
   const {
-    lang,
     msg,
     accounts,
     config,
@@ -158,6 +157,18 @@ export function ManualPage() {
       : `${filteredAccounts.length}/${accounts.length}`
 
   const callsSummary = testCalls(manualTest, config.audio_models)
+  const methodLabel =
+    manualTest.mode === "full" &&
+    manualTest.audio_count === 1 &&
+    manualTest.rounds === 1
+      ? msg.manual.manualPreset.standard.title
+      : manualTest.mode === "audio_only"
+        ? msg.manual.manualPreset.audio_only.title
+        : manualTest.mode === "fingerprint_only" && manualTest.rounds === 1
+          ? msg.manual.manualPreset.fingerprint_only.title
+          : manualTest.mode === "question"
+            ? msg.manual.preset.question.title
+            : msg.manual.manualPreset.custom.title
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -219,7 +230,7 @@ export function ManualPage() {
         summary={
           <>
             <Badge variant={toneOf("mode", manualTest.mode)}>
-              {labelOf(lang, "mode", manualTest.mode)}
+              {methodLabel}
             </Badge>
             {manualTest.model && (
               <Badge variant="neutral" className="font-mono">
