@@ -323,7 +323,7 @@ func TestWALRecoveryAndBudget(t *testing.T) {
 	}
 	defer b.Close()
 	var v int
-	if b.db.QueryRow("PRAGMA user_version").Scan(&v) != nil || v != 1 || b.reserve(1) || waitJob(t, b, "old").Status != "interrupted" {
+	if b.db.QueryRow("PRAGMA user_version").Scan(&v) != nil || v != 2 || b.reserve(1) || waitJob(t, b, "old").Status != "interrupted" {
 		t.Fatal("restart")
 	}
 }
