@@ -8,7 +8,7 @@ export type MissedPolicy = "skip" | "once"
 export type NotifyChannel = "webhook" | "bark" | "telegram"
 export type FeedKind = "audit" | "updates" | "notifications"
 export type BadgeTone = "neutral" | "success" | "warning" | "danger" | "info" | "violet"
-export type PresetKey = "smart" | "quick" | "full" | "custom"
+export type PresetKey = "standard" | "audio_only" | "fingerprint_only" | "custom"
 
 export interface Question {
   name: string

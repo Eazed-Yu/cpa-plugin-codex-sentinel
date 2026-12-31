@@ -8,9 +8,9 @@
 
 ## 快速开始
 
-[下载 0.6.1 及校验和](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/tag/0.6.1) · [构建状态](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
+[下载 0.6.2 及校验和](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/tag/0.6.2) · [构建状态](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
 
-1. 选择 `cpa-codex-sentinel_0.6.1_linux_amd64.zip` 或 `cpa-codex-sentinel_0.6.1_linux_arm64.zip`，用 `checksums.txt` 校验。把 ZIP 根目录的 `cpa-codex-sentinel.so` 解压到可信的 CPA 插件目录，保留原文件名，勿放入认证目录。
+1. 选择 `cpa-codex-sentinel_0.6.2_linux_amd64.zip` 或 `cpa-codex-sentinel_0.6.2_linux_arm64.zip`，用 `checksums.txt` 校验。把 ZIP 根目录的 `cpa-codex-sentinel.so` 解压到可信的 CPA 插件目录，保留原文件名，勿放入认证目录。
 2. 合并以下配置，保留现有管理鉴权、插件和路由设置。
 
 ```yaml
@@ -64,10 +64,10 @@ make tools
 export PATH="$HOME/.local/bin:$PATH"
 make web-install && make web
 go test ./... && go test -race ./... && go vet ./...
-make dist VERSION=0.6.1
+make dist VERSION=0.6.2
 (cd dist && sha256sum -c checksums.txt)
 ```
 
-本次发布标签为 `0.6.1`，不加 `v` 前缀。发布物为 Linux amd64、arm64 两份 ZIP 和 `checksums.txt`，不自动提交插件商店。
+本次发布标签为 `0.6.2`，不加 `v` 前缀。发布物为 Linux amd64、arm64 两份 ZIP 和 `checksums.txt`，不自动提交插件商店。
 
 [架构](docs/architecture.md) · [ABI](docs/abi.md) · [兼容性](docs/compatibility.md) · [许可证与来源](docs/third-party.md)

@@ -96,9 +96,13 @@ export function SchedulePage() {
 
             const preset = testPreset(plan.test)
             const modeLabel =
-              preset === "quick"
-                ? msg.manual.preset.quick.title
-                : labelOf(lang, "mode", plan.test.mode)
+              preset === "standard"
+                ? msg.manual.manualPreset.standard.title
+                : preset === "audio_only"
+                  ? msg.manual.manualPreset.audio_only.title
+                  : preset === "fingerprint_only"
+                    ? msg.manual.manualPreset.fingerprint_only.title
+                    : labelOf(lang, "mode", plan.test.mode)
             const calls = testCalls(plan.test, config.audio_models)
             const audioBlocked =
               plan.test.mode === "audio_only" && calls.audio === 0

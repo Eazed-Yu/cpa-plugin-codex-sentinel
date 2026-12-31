@@ -143,12 +143,17 @@ export const TEST_PRESETS: Record<
   Exclude<PresetKey, "custom">,
   Pick<TestConfig, "mode" | "rounds" | "audio_count">
 > = {
-  quick: { mode: "fingerprint_only", rounds: 1, audio_count: 1 },
-  smart: { mode: "adaptive", rounds: 1, audio_count: 1 },
-  full: { mode: "full", rounds: 3, audio_count: 1 },
+  standard: { mode: "full", rounds: 1, audio_count: 1 },
+  audio_only: { mode: "audio_only", rounds: 1, audio_count: 1 },
+  fingerprint_only: { mode: "fingerprint_only", rounds: 1, audio_count: 1 },
 }
 
-export const PRESET_ORDER: PresetKey[] = ["smart", "quick", "full", "custom"]
+export const PRESET_ORDER: PresetKey[] = [
+  "standard",
+  "audio_only",
+  "fingerprint_only",
+  "custom",
+]
 
 export interface ScenarioDef {
   index: number
@@ -157,9 +162,9 @@ export interface ScenarioDef {
 }
 
 export const SCENARIOS: ScenarioDef[] = [
-  { index: 0, patch: { action: "record" }, preset: "smart" },
+  { index: 0, patch: { action: "record" }, preset: "standard" },
   { index: 1, patch: { action: "alert" } },
-  { index: 2, patch: { budget: 100 }, preset: "quick" },
+  { index: 2, patch: { budget: 100 }, preset: "fingerprint_only" },
 ]
 
 export interface PlanTemplateDef {
@@ -169,9 +174,9 @@ export interface PlanTemplateDef {
 }
 
 export const PLAN_TEMPLATES: Record<"daily" | "watch" | "light", PlanTemplateDef> = {
-  daily: { key: "daily", plan: { daily: "09:00", missed: "once" }, preset: "smart" },
-  watch: { key: "watch", plan: { interval: 120 }, preset: "smart" },
-  light: { key: "light", plan: { interval: 720, retest: 240 }, preset: "quick" },
+  daily: { key: "daily", plan: { daily: "09:00", missed: "once" }, preset: "standard" },
+  watch: { key: "watch", plan: { interval: 120 }, preset: "standard" },
+  light: { key: "light", plan: { interval: 720, retest: 240 }, preset: "fingerprint_only" },
 }
 
 export function dateLocale(lang: Lang): string {

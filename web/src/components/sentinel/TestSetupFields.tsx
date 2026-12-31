@@ -36,13 +36,12 @@ import { AuthError } from "@/lib/api"
 import {
   audioAllowed,
   testCalls,
-  testPreset,
   uniqueValues,
 } from "@/lib/format"
 import { friendlyError } from "@/lib/i18n"
-import { MODES, TEST_PRESETS, fmtMsg } from "@/lib/i18n"
+import { MODES, fmtMsg } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
-import type { PresetKey, Question, TestConfig, TestMode } from "@/types/api"
+import type { Question, TestConfig, TestMode } from "@/types/api"
 
 export interface EditableTest {
   question?: TestConfig["question"]
@@ -54,7 +53,7 @@ export interface EditableTest {
 }
 
 type ManualBuiltinPreset = "standard" | "audio_only" | "fingerprint_only" | "custom"
-type SetupPreset = PresetKey | ManualBuiltinPreset | `saved:${string}`
+type SetupPreset = ManualBuiltinPreset | `saved:${string}`
 
 interface SavedManualPreset {
   name: string
@@ -246,7 +245,7 @@ export function TestSetupFields({
     confirm,
   } = useSentinel()
   const [savedPresets, setSavedPresets] = React.useState<SavedManualPreset[]>(() =>
-    scope === "manual" ? readManualPresets() : []
+    readManualPresets()
   )
   const [selectedSavedName, setSelectedSavedName] = React.useState("")
   const [presetName, setPresetName] = React.useState("")
@@ -254,22 +253,21 @@ export function TestSetupFields({
 
   const normalizedForPreset = asTestConfig(value)
   const isQuestion = scope === "manual" && value.mode === "question"
-  const savedSelection = savedPresets.find((item) => item.name === selectedSavedName)
-  const activePreset: SetupPreset =
-    scope === "manual"
-      ? savedSelection
-        ? (`saved:${savedSelection.name}` as const)
-        : forceCustom || isQuestion
-          ? "custom"
-          : MANUAL_PRESETS.find((item) =>
-                matchesManualPreset(normalizedForPreset, item.patch)
-              )?.key ?? "custom"
-      : forceCustom
-        ? "custom"
-        : testPreset(normalizedForPreset)
+  const availableSavedPresets = savedPresets.filter(
+    (item) => scope === "manual" || item.test.mode !== "question"
+  )
+  const savedSelection = availableSavedPresets.find(
+    (item) => item.name === selectedSavedName
+  )
+  const activePreset: SetupPreset = savedSelection
+    ? (`saved:${savedSelection.name}` as const)
+    : forceCustom || isQuestion
+      ? "custom"
+      : MANUAL_PRESETS.find((item) =>
+          matchesManualPreset(normalizedForPreset, item.patch)
+        )?.key ?? "custom"
   const isCustom = activePreset === "custom"
-  const showManualSaveControls =
-    scope === "manual" && (isCustom || Boolean(savedSelection))
+  const showSaveControls = isCustom || Boolean(savedSelection)
 
   const bankSuggestions = React.useMemo(() => uniqueValues(models), [models])
   const audioSuggestions = React.useMemo(
@@ -278,7 +276,7 @@ export function TestSetupFields({
   )
 
   const emitChange = (next: EditableTest, changedField: string) => {
-    if (scope === "manual" && changedField !== "preset") {
+    if (changedField !== "preset") {
       setSelectedSavedName("")
       onForceCustomChange(true)
     }
@@ -286,9 +284,9 @@ export function TestSetupFields({
   }
 
   const handlePresetChange = (nextPreset: string) => {
-    if (scope === "manual" && nextPreset.startsWith("saved:")) {
+    if (nextPreset.startsWith("saved:")) {
       const name = nextPreset.slice("saved:".length)
-      const saved = savedPresets.find((item) => item.name === name)
+      const saved = availableSavedPresets.find((item) => item.name === name)
       if (!saved) return
       setSelectedSavedName(name)
       setPresetName(name)
@@ -305,32 +303,21 @@ export function TestSetupFields({
       return
     }
 
-    if (scope === "manual") {
-      setSelectedSavedName("")
-      if (nextPreset === "custom") {
-        setPresetName("")
-        onForceCustomChange(true)
-        if (isQuestion) {
-          onChange({ ...value, mode: "fingerprint_only" }, "preset")
-        }
-        return
-      }
-      const builtin = MANUAL_PRESETS.find((item) => item.key === nextPreset)
-      if (!builtin) return
-      setPresetName("")
-      onForceCustomChange(false)
-      onChange({ ...value, ...builtin.patch, question: undefined }, "preset")
-      return
-    }
-
     if (nextPreset === "custom") {
+      setSelectedSavedName("")
+      setPresetName("")
       onForceCustomChange(true)
+      if (isQuestion) {
+        onChange({ ...value, mode: "fingerprint_only" }, "preset")
+      }
       return
     }
-    const patch = TEST_PRESETS[nextPreset as Exclude<PresetKey, "custom">]
-    if (!patch) return
+    const builtin = MANUAL_PRESETS.find((item) => item.key === nextPreset)
+    if (!builtin) return
+    setSelectedSavedName("")
+    setPresetName("")
     onForceCustomChange(false)
-    onChange({ ...value, ...patch }, "preset")
+    onChange({ ...value, ...builtin.patch, question: undefined }, "preset")
   }
 
   const handleModelChange = (nextModel: string) => {
@@ -369,7 +356,7 @@ export function TestSetupFields({
         ...asTestConfig(value),
         ...(nextQuestion ? { question: nextQuestion } : { question: undefined }),
       }
-      const existing = savedPresets.find((item) => item.name === name)
+      const existing = availableSavedPresets.find((item) => item.name === name)
       if (
         existing &&
         !(await confirm({
@@ -409,7 +396,7 @@ export function TestSetupFields({
 
   async function removePreset() {
     const name = selectedSavedName || presetName.trim()
-    if (!name || !savedPresets.some((item) => item.name === name)) return
+    if (!name || !availableSavedPresets.some((item) => item.name === name)) return
     if (
       !(await confirm({
         title: msg.manual.question.remove,
@@ -441,14 +428,11 @@ export function TestSetupFields({
   const budgetLow = budgetLimit > 0 && remaining < cost.base
   const audioRequired = !isQuestion && value.mode !== "fingerprint_only"
   const audioUnavailable = audioRequired && !audioAllowed(audioModels, value.audio_model)
-  const presetItems: SetupPreset[] =
-    scope === "manual"
-      ? [
-          ...MANUAL_PRESETS.map((item) => item.key),
-          "custom",
-          ...savedPresets.map((item) => `saved:${item.name}` as const),
-        ]
-      : ["smart", "quick", "full", "custom"]
+  const presetItems: SetupPreset[] = [
+      ...MANUAL_PRESETS.map((item) => item.key),
+      "custom",
+      ...availableSavedPresets.map((item) => `saved:${item.name}` as const),
+    ]
 
   return (
     <FieldGroup className="gap-3.5">
@@ -465,14 +449,13 @@ export function TestSetupFields({
           const itemId = `${idPrefix}preset-${preset}`
           const builtin = MANUAL_PRESETS.find((item) => item.key === preset)
           const saved = typeof preset === "string" && preset.startsWith("saved:")
-            ? savedPresets.find((item) => item.name === preset.slice("saved:".length))
+            ? availableSavedPresets.find(
+                (item) => item.name === preset.slice("saved:".length)
+              )
             : undefined
           const key = builtin?.key ?? (saved ? "custom" : preset)
           const Icon = builtin?.icon ?? SlidersHorizontalIcon
-          const meta =
-            scope === "manual"
-              ? msg.manual.manualPreset[key as ManualBuiltinPreset]
-              : msg.manual.preset[key as PresetKey]
+          const meta = msg.manual.manualPreset[key as ManualBuiltinPreset]
           const title = saved?.name ?? meta.title
           const desc = saved ? msg.manual.savedPresetDesc : meta.desc
           const costText = saved
@@ -654,14 +637,14 @@ export function TestSetupFields({
         />
       )}
 
-      {showManualSaveControls && (
+      {showSaveControls && (
         <FieldGroup className="grid items-end gap-2 sm:grid-cols-[1fr_auto_auto]">
           <Field>
-            <FieldLabel htmlFor="manual-preset-name">
+            <FieldLabel htmlFor={`${idPrefix}preset-name`}>
               {msg.manual.question.name}
             </FieldLabel>
             <Input
-              id="manual-preset-name"
+              id={`${idPrefix}preset-name`}
               maxLength={48}
               value={presetName}
               placeholder={msg.manual.question.optional}
