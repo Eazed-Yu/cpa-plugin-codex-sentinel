@@ -9,6 +9,47 @@ import (
 	"time"
 )
 
+func newPlanAccounts(a *App, p Plan, c Config, list map[string]target) ([]string, error) {
+	seen := map[string]bool{}
+	rows, e := a.db.Query("SELECT account FROM plan_accounts WHERE plan=?", p.ID)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if e := rows.Scan(&id); e != nil {
+			return nil, e
+		}
+		seen[id] = true
+	}
+	if e := rows.Err(); e != nil {
+		return nil, e
+	}
+	ids := make([]string, 0)
+	for id, t := range list {
+		if !seen[id] && inScope(p, t) && eligible(c, t) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+func initializePlanAccounts(tx *sql.Tx, p Plan, list map[string]target) error {
+	if !p.CheckNewAccounts {
+		return nil
+	}
+	for id, t := range list {
+		if inScope(p, t) {
+			if _, e := tx.Exec("INSERT OR IGNORE INTO plan_accounts(plan,account,seen) VALUES(?,?,?)", p.ID, id, now()); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
 func inScope(p Plan, t target) bool {
 	if p.Scope != "all" && (p.Scope == "disabled") != t.Disabled {
 		return false
@@ -54,11 +95,18 @@ func (a *App) setPlan(p Plan) (string, error) {
 		p.LastSuccess = old.LastSuccess
 	}
 	p.Next = nextTime(p, now(), false)
+	list, e := a.roster()
+	if e != nil {
+		return "", e
+	}
 	return p.ID, transaction(a.db, func(tx *sql.Tx) error {
 		if _, e := tx.Exec("DELETE FROM schedules WHERE plan=?", p.ID); e != nil {
 			return e
 		}
-		return save(tx, "plans", p.ID, p)
+		if e := save(tx, "plans", p.ID, p); e != nil {
+			return e
+		}
+		return initializePlanAccounts(tx, p, list)
 	})
 }
 func (a *App) reschedule(j Job, ts []target) {
@@ -98,8 +146,23 @@ func (a *App) tick(first bool) {
 		a.mu.Lock()
 		force := first && a.cfg.OnStart
 		busy := a.plans[p.ID]
+		cfg := a.cfg
 		a.mu.Unlock()
-		if busy || !force && p.Next > now() {
+		if busy {
+			continue
+		}
+		if p.CheckNewAccounts {
+			list, e := a.roster()
+			if e == nil {
+				ids, e := newPlanAccounts(a, p, cfg, list)
+				if e == nil && len(ids) > 0 {
+					if _, e = a.start(ids, p.Test, "plan", true, p.ID, false); e == nil {
+						continue
+					}
+				}
+			}
+		}
+		if !force && p.Next > now() {
 			continue
 		}
 		missed := !force && p.Missed == "skip" && now()-p.Next > 60

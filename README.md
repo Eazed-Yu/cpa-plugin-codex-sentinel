@@ -12,7 +12,7 @@
 
 [下载最新发布包及校验和](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/latest) · [构建状态](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
 
-1. 选择对应平台的 `cpa-codex-sentinel_0.5.1_linux_amd64.zip` 或 `..._arm64.zip`。校验 `checksums.txt`，把 ZIP 根目录内的 **cpa-codex-sentinel.so** 解压到 CPA 的插件目录。不要放入认证目录，勿更名。
+1. 选择对应平台的 `cpa-codex-sentinel_0.5.2_linux_amd64.zip` 或 `..._arm64.zip`。校验 `checksums.txt`，把 ZIP 根目录内的 **cpa-codex-sentinel.so** 解压到 CPA 的插件目录。不要放入认证目录，勿更名。
 2. 合并配置，保留现有管理鉴权、插件和路由设置。示例：
 
 ```yaml
@@ -26,7 +26,7 @@ plugins:
 ```
 
 3. 给 CPA 设置 `CODEX_SENTINEL_DIR=/var/lib/codex-sentinel`，保证运行账号可写，然后重启。插件加载与 SQLite 初始化失败时查 CPA 日志。使用与 CPA 同源的 CPAMC；如果没有保存管理密码，插件页会要求输入一次，不另存密钥。
-4. 在「设置」核对目标模型和「模型支持音频」；在「检测」选中一个账号，先用「快速」方式。打开「记录」里的详情分别查看请求名、上游声明、指纹首选、有效样本、候选和理由。新建计划后须明确启用。
+4. 新建计划时可开启「新账号自动检查」。保存时会记录当前计划范围内的账号，之后新账号进入 CPA 且符合计划筛选条件时，后台会立即执行一次该计划。
 
 ## 停用账号：养号或观察
 
@@ -74,7 +74,7 @@ make tools
 make web-install && make web
 export PATH="$HOME/.local/bin:$PATH"
 go test ./... && go test -race ./... && go vet ./...
-make dist VERSION=0.5.1
+make dist VERSION=0.5.2
 (cd dist && sha256sum -c checksums.txt)
 python3 scripts/host-smoke.py /path/to/CLIProxyAPI dist/cpa-codex-sentinel.so
 ```

@@ -204,6 +204,7 @@ export function normalizePlan(raw: Partial<Plan> | null | undefined): Plan {
     id: String(src.id || ""),
     name: String(src.name || ""),
     enabled: Boolean(src.enabled),
+    check_new_accounts: src.check_new_accounts === true,
     scope: src.scope && PLAN_SCOPES.includes(src.scope) ? src.scope : "enabled",
     test: normalizeTest(src.test),
     include: arr(src.include).map(String).filter(Boolean),

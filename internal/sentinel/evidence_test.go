@@ -73,6 +73,7 @@ func TestRetryFingerprintStage(t *testing.T) {
 	}{
 		{"adaptive", Result{Audio: "unheard", Error: "timeout"}, true},
 		{"adaptive", Result{Audio: "correct", Valid: 4, Error: "upstream"}, true},
+		{"adaptive", Result{PlannedRounds: 1, Error: "fingerprint_overrun"}, true},
 		{"adaptive", Result{Error: "budget"}, false},
 		{"full", Result{Audio: "error", PlannedRounds: 3, Error: "timeout"}, false},
 		{"full", Result{Audio: "correct", PlannedRounds: 3, Error: "timeout"}, true},

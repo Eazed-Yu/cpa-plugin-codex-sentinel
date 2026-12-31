@@ -7,7 +7,7 @@
 ```sh
 cd dist
 sha256sum -c checksums.txt --ignore-missing
-unzip -o cpa-codex-sentinel_0.5.1_linux_amd64.zip -d ./unpacked
+unzip -o cpa-codex-sentinel_0.5.2_linux_amd64.zip -d ./unpacked
 sudo install -d -m 0755 /opt/cliproxy/plugins
 sudo install -m 0755 unpacked/cpa-codex-sentinel.so /opt/cliproxy/plugins/
 sudo install -d -o cpa -g cpa -m 0700 /var/lib/codex-sentinel

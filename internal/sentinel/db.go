@@ -23,6 +23,9 @@ import (
 //go:embed migrations/001.sql
 var schema string
 
+//go:embed migrations/002.sql
+var migration002 string
+
 type App struct {
 	progress      progressBook
 	isolated      map[string]context.CancelFunc // cancel only the account being rested
@@ -132,11 +135,17 @@ func migrate(db *sql.DB) error {
 		if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 			return err
 		}
-		if v > 1 {
+		if v > 2 {
 			return errors.New("database requires newer plugin")
 		}
 		if v == 0 {
 			if _, err := tx.Exec(schema); err != nil {
+				return err
+			}
+			v = 1
+		}
+		if v < 2 {
+			if _, err := tx.Exec(migration002); err != nil {
 				return err
 			}
 		}

@@ -112,6 +112,9 @@ func (a *App) command(q command) (any, error) {
 			if _, e := tx.Exec("DELETE FROM schedules WHERE plan=?", q.ID); e != nil {
 				return e
 			}
+			if _, e := tx.Exec("DELETE FROM plan_accounts WHERE plan=?", q.ID); e != nil {
+				return e
+			}
 			_, e := tx.Exec("DELETE FROM plans WHERE id=?", q.ID)
 			return e
 		})

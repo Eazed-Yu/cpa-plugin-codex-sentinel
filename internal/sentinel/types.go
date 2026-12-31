@@ -44,22 +44,23 @@ type Config struct {
 }
 
 type Plan struct {
-	Scope        string   `json:"scope"`
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Enabled      bool     `json:"enabled"`
-	Test         Test     `json:"test"`
-	Include      []string `json:"include"`
-	Exclude      []string `json:"exclude"`
-	Subscription string   `json:"subscription"`
-	Interval     int      `json:"interval"`
-	Retest       int      `json:"retest"`
-	Daily        string   `json:"daily"`
-	Zone         string   `json:"zone"`
-	Jitter       int      `json:"jitter"`
-	Missed       string   `json:"missed"`
-	Next         int64    `json:"next"`
-	LastSuccess  int64    `json:"last_success"`
+	Scope            string   `json:"scope"`
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	Enabled          bool     `json:"enabled"`
+	CheckNewAccounts bool     `json:"check_new_accounts"`
+	Test             Test     `json:"test"`
+	Include          []string `json:"include"`
+	Exclude          []string `json:"exclude"`
+	Subscription     string   `json:"subscription"`
+	Interval         int      `json:"interval"`
+	Retest           int      `json:"retest"`
+	Daily            string   `json:"daily"`
+	Zone             string   `json:"zone"`
+	Jitter           int      `json:"jitter"`
+	Missed           string   `json:"missed"`
+	Next             int64    `json:"next"`
+	LastSuccess      int64    `json:"last_success"`
 }
 
 type Health struct {

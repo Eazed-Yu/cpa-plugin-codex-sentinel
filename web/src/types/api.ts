@@ -97,6 +97,7 @@ export interface Plan {
   id: string
   name: string
   enabled: boolean
+  check_new_accounts: boolean
   scope: PlanScope
   test: TestConfig
   include: string[]

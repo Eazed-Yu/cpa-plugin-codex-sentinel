@@ -165,7 +165,7 @@ func (p *responseStream) feed(payload []byte, done bool, s *Sample) string {
 	return ""
 }
 
-func (p *responseStream) failure(s *Sample, code string) (string, string) {
+func (p *responseStream) partial(s *Sample, code string) string {
 	if s.StreamError == "" {
 		s.StreamError = code
 	}
@@ -178,6 +178,11 @@ func (p *responseStream) failure(s *Sample, code string) (string, string) {
 			s.Answer = numberExcerpt(text)
 		}
 	}
+	return p.text()
+}
+
+func (p *responseStream) failure(s *Sample, code string) (string, string) {
+	p.partial(s, code)
 	return "", code
 }
 
@@ -185,7 +190,7 @@ const (
 	maxFingerprintText = 16 << 10
 	firstNumberTimeout = 30 * time.Second
 	numberIdleTimeout  = 15 * time.Second
-	finishTimeout      = 3 * time.Second
+	finishTimeout      = 30 * time.Second
 )
 
 type streamChunk struct {
@@ -259,6 +264,12 @@ func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start t
 			return p.failure(s, classify(ctx.Err()))
 		case <-timer.C:
 			interrupted = true
+			if reason == "fingerprint_overrun" && s.Numbers >= s.ExpectedCount {
+				// The target is already complete. A missing terminal event must
+				// not discard usable fingerprint evidence. Keep the stream error
+				// for diagnostics while allowing probe to parse and rank it.
+				return p.partial(s, reason), ""
+			}
 			return p.failure(s, reason)
 		case c, ok = <-chunks:
 		}
@@ -313,7 +324,8 @@ func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start t
 		}
 		if p.complete && !wasComplete {
 			// CPA records success on EOF. Bound the drain even when more
-			// frames arrive, and never score a stream that failed to finish.
+			// frames arrive. A missing terminal event is handled by the
+			// fingerprint overrun fallback after the longer grace period.
 			reason = "incomplete"
 			timer.Reset(time.Second)
 		} else if !p.complete && s.Numbers > highWater && highWater < s.ExpectedCount {

@@ -37,27 +37,32 @@ func (a *App) startWithRetries(ids []string, test Test, source string, apply boo
 		return "", errBusy
 	}
 	c := a.cfg
+	planCheckNewAccounts := false
+	explicitIDs := len(ids) > 0
 	if plan != "" {
 		var p Plan
 		if one(a.db, "SELECT data FROM plans WHERE id=?", &p, plan) != nil || p.Test != test || dueOnly && (!p.Enabled || p.Next > now()) {
 			return "", errInput
 		}
-		for id, t := range list {
-			if !inScope(p, t) {
-				continue
-			}
-			if dueOnly {
-				var next int64
-				err := a.db.QueryRow("SELECT next FROM schedules WHERE plan=? AND account=?", plan, id).Scan(&next)
-				if err != nil && err != sql.ErrNoRows {
-					return "", err
-				}
-				if next > now() {
+		planCheckNewAccounts = p.CheckNewAccounts
+		if !explicitIDs {
+			for id, t := range list {
+				if !inScope(p, t) {
 					continue
 				}
+				if dueOnly {
+					var next int64
+					err := a.db.QueryRow("SELECT next FROM schedules WHERE plan=? AND account=?", plan, id).Scan(&next)
+					if err != nil && err != sql.ErrNoRows {
+						return "", err
+					}
+					if next > now() {
+						continue
+					}
 
+				}
+				ids = append(ids, id)
 			}
-			ids = append(ids, id)
 		}
 	} else if len(ids) == 0 {
 		return "", errEmpty
@@ -104,6 +109,11 @@ func (a *App) startWithRetries(ids []string, test Test, source string, apply boo
 		for _, t := range targets {
 			if err := save(tx, "accounts", t.ID, map[string]string{"name": t.Name, "subscription": t.Subscription}); err != nil {
 				return err
+			}
+			if plan != "" && planCheckNewAccounts {
+				if _, err := tx.Exec("INSERT OR IGNORE INTO plan_accounts(plan,account,seen) VALUES(?,?,?)", plan, t.ID, now()); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

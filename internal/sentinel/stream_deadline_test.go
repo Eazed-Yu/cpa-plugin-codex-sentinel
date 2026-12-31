@@ -16,15 +16,16 @@ func TestFingerprintStreamDeadlines(t *testing.T) {
 		completed  = `data: {"type":"response.completed","response":{"status":"completed"}}`
 	)
 	for _, tc := range []struct {
-		name           string
-		first, repeat  string
-		want           string
-		seconds, count int
+		name              string
+		first, repeat     string
+		want, streamError string
+		seconds, count    int
+		wantText          bool
 	}{
-		{"reasoning only", nonNumeric, nonNumeric, "fingerprint_stalled", 30, 0},
-		{"heartbeats after first digit", digit, ": ping", "fingerprint_stalled", 15, 1},
-		{"extra numbers never extend finish", full, digit, "fingerprint_overrun", 3, 6},
-		{"completion without EOF", completed, ": ping", "incomplete", 1, 0},
+		{"reasoning only", nonNumeric, nonNumeric, "fingerprint_stalled", "fingerprint_stalled", 30, 0, false},
+		{"heartbeats after first digit", digit, ": ping", "fingerprint_stalled", "fingerprint_stalled", 15, 1, false},
+		{"collected numbers survive missing completion", full, digit, "", "fingerprint_overrun", 30, -1, true},
+		{"completion without EOF", completed, ": ping", "incomplete", "incomplete", 1, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -49,7 +50,7 @@ func TestFingerprintStreamDeadlines(t *testing.T) {
 				s := Sample{Kind: "fingerprint", ExpectedCount: 3}
 				start := time.Now()
 				text, code := a.readStream(t.Context(), streamHandle{ID: "stream"}, &s, start, target{})
-				if text != "" || code != tc.want || s.StreamError != tc.want || s.Numbers != tc.count || time.Since(start) != time.Duration(tc.seconds)*time.Second {
+				if (tc.wantText && text == "") || (!tc.wantText && text != "") || code != tc.want || s.StreamError != tc.streamError || tc.count >= 0 && s.Numbers != tc.count || time.Since(start) != time.Duration(tc.seconds)*time.Second {
 					t.Fatalf("after %v: %q %s %+v", time.Since(start), text, code, s)
 				}
 				a.wg.Wait()

@@ -145,6 +145,9 @@ export function SchedulePage() {
                   <Badge variant="neutral" className="font-mono">
                     {plan.test.model || "—"}
                   </Badge>
+                  {plan.check_new_accounts && (
+                    <Badge variant="success">{msg.schedule.newAccounts}</Badge>
+                  )}
 
                   {audioBlocked ? (
                     <ToneBadge

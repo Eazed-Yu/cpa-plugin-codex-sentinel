@@ -73,6 +73,7 @@ interface PlanDraft {
   id: string
   name: string
   enabled: boolean
+  check_new_accounts: boolean
   scope: Plan["scope"]
   test: EditableTest
   include: string[]
@@ -144,6 +145,7 @@ function PlanEditorForm({
       id: isNew ? "" : initialPlan.id,
       name: draft.name.trim(),
       enabled: Boolean(draft.enabled),
+      check_new_accounts: Boolean(draft.check_new_accounts),
       test: buildTest({
         ...draft.test,
         rounds: int(draft.test.rounds, 0),
@@ -486,6 +488,24 @@ function PlanEditorForm({
                 </Field>
               </div>
 
+              <Field orientation="horizontal" className="items-start">
+                <Switch
+                  id="plan-check-new-accounts"
+                  checked={draft.check_new_accounts}
+                  onCheckedChange={(checked) =>
+                    setDraft({ ...draft, check_new_accounts: checked })
+                  }
+                />
+                <div className="flex flex-col gap-1">
+                  <FieldLabel htmlFor="plan-check-new-accounts">
+                    {ed.checkNewAccounts}
+                  </FieldLabel>
+                  <FieldDescription>
+                    {ed.checkNewAccountsTip}
+                  </FieldDescription>
+                </div>
+              </Field>
+
               <AccountPicker
                 id="picker-plan-exclude-search"
                 label={ed.excludeAccounts}
@@ -546,6 +566,7 @@ export function PlanEditorDialog() {
       id: "",
       name: "",
       enabled: false,
+      check_new_accounts: false,
       scope: "enabled",
       test: normalizeTest(config.test),
       include: [],
