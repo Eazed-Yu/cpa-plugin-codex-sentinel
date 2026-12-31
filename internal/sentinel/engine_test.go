@@ -1,53 +1,13 @@
 package sentinel
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"testing"
 	"time"
 )
 
-func TestAutomaticRecoveryNeedsSeparateValidJobs(t *testing.T) {
-	a, h, x := appFixture(t)
-	h.management(t, false)
-	a.cfg.Action = "auto"
-	a.cfg.MaxPercent = 100
-	run := func(job string, at int64, verdict string) {
-		t.Helper()
-		list, err := a.roster()
-		if err != nil {
-			t.Fatal(err)
-		}
-		x = list[x.ID]
-		r := evidence{fingerprint: true, Result: Result{Account: x.ID, Model: a.cfg.PolicyModel, Time: at, Job: job, Verdict: verdict, Version: "v1"}}
-		if verdict == "error" {
-			r.fail("http_429")
-		}
-		if e := a.finalize([]target{x}, map[string]evidence{x.ID: r}, Snapshot{Config: a.cfg, Test: a.cfg.Test, Apply: true}, 1, ""); e != nil {
-			t.Fatal(e)
-		}
-	}
-	run("a", 1000, "family_mismatch")
-	run("b", 1200, "family_mismatch")
-	run("c", 1500, "error")
-	if h.patches != 0 {
-		t.Fatal("premature demotion")
-	}
-	run("d", 1800, "family_mismatch")
-	if h.file.Priority != -100 || h.patches != 1 {
-		t.Fatal("no demotion")
-	}
-	run("e", 2100, "matched")
-	run("e", 2400, "matched")
-	run("f", 2500, "error")
-	if h.file.Priority != -100 {
-		t.Fatal("premature recovery")
-	}
-	run("g", 2800, "matched")
-	if h.file.Priority != 100 || h.patches != 2 {
-		t.Fatal("original not restored")
-	}
-}
 func TestScheduleTimeAndCatchup(t *testing.T) {
 	a, _, x := appFixture(t)
 	p := Plan{Name: "nightly", Enabled: true, Interval: 120, Retest: 60, Missed: "once", Zone: "Asia/Shanghai", Daily: "01:00", Test: a.cfg.Test}
@@ -97,45 +57,6 @@ func TestScheduleTimeAndCatchup(t *testing.T) {
 		t.Fatal("repeated catchup")
 	}
 }
-func TestInFlightPolicyChangeInvalidatesEvidence(t *testing.T) {
-	a, h, x := appFixture(t)
-	c := a.cfg
-	c.AllowManual = true
-	c.AllowAudio = true
-	c.BadCount = 1
-	c.Test.Mode = "audio_only"
-	if _, e := a.command(command{Op: "config", Config: c}); e != nil {
-		t.Fatal(e)
-	}
-	gate := make(chan struct{})
-	original := a.call
-	a.call = func(method string, req, out any) error {
-		if method == "host.model.stream_read" {
-			<-gate
-		}
-		return original(method, req, out)
-	}
-	id, e := a.start([]string{x.ID}, c.Test, "manual", true, "", false)
-	if e != nil {
-		t.Fatal(e)
-	}
-	select {
-	case <-h.opened:
-	case <-time.After(3 * time.Second):
-		t.Fatal("never dispatched")
-	}
-	c.Gap++
-	_, e = a.command(command{Op: "config", Config: c})
-	close(gate)
-	if e != nil {
-		t.Fatal(e)
-	}
-	waitJob(t, a, id)
-	var r Result
-	if one(a.db, "SELECT data FROM results WHERE job=?", &r, id) != nil || r.Error != "config_changed" || r.Health != "unknown" {
-		t.Fatal(r)
-	}
-}
 func TestFingerprintRoundTrip(t *testing.T) {
 	a, _, x := appFixture(t)
 	raw, e := os.ReadFile("../fingerprint/testdata/analyze.json")
@@ -162,7 +83,7 @@ func TestFingerprintRoundTrip(t *testing.T) {
 	opt := a.cfg.Test
 	opt.Mode = "fingerprint_only"
 	opt.Rounds = 1
-	id, e := a.start([]string{x.ID}, opt, "manual", false, "", false)
+	id, e := a.start([]string{x.ID}, opt, "manual", "", false)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -182,5 +103,50 @@ func TestFingerprintRoundTrip(t *testing.T) {
 		if a.db.QueryRow("SELECT count(*) FROM "+table).Scan(&n) != nil || n != 0 {
 			t.Fatal(table, n)
 		}
+	}
+}
+
+func TestAdmissionAndNewAccountsExcludeDisabled(t *testing.T) {
+	a := evidenceDB(t)
+	a.cfg = defaults()
+	list := map[string]target{
+		"enabled":  {Account: Account{ID: "enabled", Cooling: true}},
+		"disabled": {Account: Account{ID: "disabled", Disabled: true}},
+	}
+	p := Plan{ID: "p", Enabled: true, CheckNewAccounts: true}
+	var omitted, empty command
+	if json.Unmarshal([]byte(`{"op":"run"}`), &omitted) != nil || json.Unmarshal([]byte(`{"op":"run","ids":[]}`), &empty) != nil || json.Unmarshal([]byte(`{"op":"run","ids":null}`), &command{}) == nil {
+		t.Fatal("ambiguous manual selection")
+	}
+	for _, tc := range []struct {
+		source string
+		ids    []string
+		plan   Plan
+		want   int
+	}{
+		{"manual", omitted.IDs, Plan{}, 1}, {"manual", empty.IDs, Plan{}, 0}, {"manual", []string{"disabled"}, Plan{}, 0},
+		{"retry", nil, Plan{}, 0}, {"retry", []string{"disabled", "enabled"}, Plan{}, 1},
+		{"plan", nil, p, 1}, {"plan", []string{"disabled"}, p, 0}, {"plan", nil, Plan{ID: "retired", Retired: true}, 0},
+	} {
+		got, err := a.selectTargets(list, tc.ids, tc.source, tc.plan, false)
+		if len(got) != tc.want || tc.want == 0 && err != errEmpty || tc.want == 1 && (err != nil || got[0].ID != "enabled") {
+			t.Fatalf("%+v admitted %+v, err %v", tc, got, err)
+		}
+	}
+	if err := transaction(a.db, func(tx *sql.Tx) error { return initializePlanAccounts(tx, p, list) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.db.Exec(`INSERT INTO schedules VALUES('p','enabled',?)`, now()+3600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.selectTargets(list, nil, "plan", p, true); err != errEmpty {
+		t.Fatalf("scheduled a disabled or non-due account: %v", err)
+	}
+	if ids, err := newPlanAccounts(a, p, a.cfg, list); err != nil || len(ids) != 0 {
+		t.Fatalf("unexpected new accounts %v %v", ids, err)
+	}
+	list["disabled"] = target{Account: Account{ID: "disabled"}}
+	if ids, err := newPlanAccounts(a, p, a.cfg, list); err != nil || len(ids) != 1 || ids[0] != "disabled" {
+		t.Fatalf("missed newly eligible account %v %v", ids, err)
 	}
 }

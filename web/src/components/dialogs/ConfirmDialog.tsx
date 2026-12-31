@@ -26,7 +26,7 @@ export function ConfirmDialog() {
           <AlertDialogTitle>
             {opts?.title || msg.confirm.defaultTitle}
           </AlertDialogTitle>
-          <AlertDialogDescription className="whitespace-pre-line break-words">
+          <AlertDialogDescription className="max-h-[55dvh] overflow-y-auto whitespace-pre-line wrap-anywhere">
             {opts?.message || ""}
           </AlertDialogDescription>
         </AlertDialogHeader>

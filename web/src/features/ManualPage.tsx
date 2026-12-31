@@ -7,11 +7,8 @@ import {
   UsersIcon,
 } from "lucide-react"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import {
   InputGroup,
   InputGroupAddon,
@@ -28,7 +25,6 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { AccountTable } from "@/components/sentinel/AccountTable"
 import { CollapsibleCard } from "@/components/sentinel/CollapsibleCard"
-import { GuardBanner } from "@/components/sentinel/GuardBanner"
 import { HelpTip } from "@/components/sentinel/HelpTip"
 import { JobsPanel } from "@/components/sentinel/JobsPanel"
 import {
@@ -56,14 +52,11 @@ export function ManualPage() {
     busy,
     parallelLocked,
     changeConcurrency,
-    openSettingsSection,
     manualPreset,
     manualTest,
     setManualTest,
     manualTestTouched,
     setManualTestTouched,
-    manualApply,
-    setManualApply,
     manualSelection,
     setManualSelection,
     resetManualTest,
@@ -115,17 +108,14 @@ export function ManualPage() {
       }
       if (statusFilter === "selected") return manualSelection.has(account.id)
       if (statusFilter === "flagged") return isFlagged(account)
+      if (statusFilter === "enabled") return !account.disabled
       if (statusFilter === "disabled") return account.disabled
       if (statusFilter === "cooling") return account.cooling
-      if (statusFilter === "healthy" || statusFilter === "unknown") {
-        return (account.health || "unknown") === statusFilter
-      }
       return true
     })
   }, [accounts, manualSelection, query, statusFilter, subscriptionFilter])
 
   const handleTestChange = (next: EditableTest) => {
-    if (next.mode === "question") setManualApply(false)
     setDraftTest(next)
     setManualTestTouched(true)
     setManualTest({
@@ -162,8 +152,6 @@ export function ManualPage() {
   }
 
   const selectedCount = manualSelection.size
-  const isolatedCount = accounts.filter((a) => a.disabled && manualSelection.has(a.id)).length
-  const isolatedOnly = selectedCount > 0 && selectedCount === isolatedCount
   const countText =
     filteredAccounts.length === accounts.length
       ? String(filteredAccounts.length)
@@ -222,7 +210,6 @@ export function ManualPage() {
         </div>
       </div>
 
-      <GuardBanner />
       <JobsPanel />
 
       {/* Collapsible Method Card */}
@@ -272,19 +259,6 @@ export function ManualPage() {
             onForceCustomChange={setForceCustom}
             onChange={handleTestChange}
           />
-          {config.allow_manual && manualTest.mode !== "question" && (
-            <FieldGroup>
-              <Field orientation="horizontal" data-disabled={isolatedOnly || undefined}>
-                <Checkbox
-                  id="manual-apply"
-                  disabled={isolatedOnly}
-                  checked={!isolatedOnly && manualApply}
-                  onCheckedChange={(v) => setManualApply(v === true)}
-                />
-                <FieldLabel htmlFor="manual-apply">{msg.manual.countTowardStatus}</FieldLabel>
-              </Field>
-            </FieldGroup>
-          )}
         </div>
       </CollapsibleCard>
 
@@ -306,11 +280,6 @@ export function ManualPage() {
                   label: msg.manual.filters.selected,
                   n: selectedCount,
                 })}
-              </Badge>
-            )}
-            {isolatedCount > 0 && (
-              <Badge variant="violet">
-                {fmtMsg(msg.manual.isolatedCount, { count: isolatedCount })}
               </Badge>
             )}
             {selectedCount > 0 && callsSummary.max > 0 && (
@@ -396,12 +365,7 @@ export function ManualPage() {
                 <SelectItem value="flagged">
                   {msg.manual.filters.flagged}
                 </SelectItem>
-                <SelectItem value="unknown">
-                  {msg.manual.filters.unknown}
-                </SelectItem>
-                <SelectItem value="healthy">
-                  {msg.manual.filters.healthy}
-                </SelectItem>
+                <SelectItem value="enabled">{msg.labels.flags.enabled}</SelectItem>
                 <SelectItem value="disabled">
                   {msg.manual.filters.disabled}
                 </SelectItem>
@@ -413,26 +377,6 @@ export function ManualPage() {
           </Select>
         </div>
 
-        {accounts.some((a) => a.disabled) && (
-          <div className="px-4 py-2.5">
-            <Alert variant="info">
-              <AlertTitle className="flex flex-wrap items-center justify-between gap-2">
-                <span>{msg.isolation.title} · {msg.isolation.modes[config.isolation]}</span>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() => openSettingsSection("defaultCheck", "cfg-isolation")}
-                >
-                  {msg.app.tabs.settings}
-                </Button>
-              </AlertTitle>
-              <AlertDescription>
-                {msg.isolation.restingTip} {msg.isolation.requirements}
-                {isolatedCount > 0 && manualTest.mode === "adaptive" && msg.confirm.isolatedAdaptive}
-              </AlertDescription>
-            </Alert>
-          </div>
-        )}
         <AccountTable
           mode="manual"
           accounts={filteredAccounts}

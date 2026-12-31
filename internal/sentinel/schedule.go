@@ -50,8 +50,9 @@ func initializePlanAccounts(tx *sql.Tx, p Plan, list map[string]target) error {
 	return nil
 }
 
+func eligible(c Config, t target) bool { return !t.Disabled && (!c.SkipCooling || !t.Cooling) }
 func inScope(p Plan, t target) bool {
-	if p.Scope != "all" && (p.Scope == "disabled") != t.Disabled {
+	if p.Retired || t.Disabled {
 		return false
 	}
 	return (len(p.Include) == 0 || slices.Contains(p.Include, t.ID)) && !slices.Contains(p.Exclude, t.ID) && (p.Subscription == "" || p.Subscription == t.Subscription)
@@ -89,7 +90,7 @@ func (a *App) setPlan(p Plan) (string, error) {
 		p.LastSuccess = 0
 	} else {
 		var old Plan
-		if one(a.db, "SELECT data FROM plans WHERE id=?", &old, p.ID) != nil {
+		if one(a.db, "SELECT data FROM plans WHERE id=?", &old, p.ID) != nil || old.Retired {
 			return "", errInput
 		}
 		p.LastSuccess = old.LastSuccess
@@ -109,7 +110,7 @@ func (a *App) setPlan(p Plan) (string, error) {
 		return initializePlanAccounts(tx, p, list)
 	})
 }
-func (a *App) reschedule(j Job, ts []target) {
+func (a *App) reschedule(j Job, batch map[string]evidence) {
 	_ = transaction(a.db, func(tx *sql.Tx) error {
 		var p Plan
 		if e := one(tx, "SELECT data FROM plans WHERE id=?", &p, j.PlanID); e != nil {
@@ -119,12 +120,12 @@ func (a *App) reschedule(j Job, ts []target) {
 			p.LastSuccess = j.Finished
 		}
 		p.Next = nextTime(p, j.Finished, false)
-		for _, t := range ts {
+		for id, r := range batch {
 			due := p.Next
-			if !t.Disabled && t.Health.Health != "healthy" && t.Health.Health != "unknown" {
+			if r.anomalous() {
 				due = nextTime(p, j.Finished, true)
 			}
-			if _, e := tx.Exec("INSERT OR REPLACE INTO schedules VALUES(?,?,?)", p.ID, t.ID, due); e != nil {
+			if _, e := tx.Exec("INSERT OR REPLACE INTO schedules VALUES(?,?,?)", p.ID, id, due); e != nil {
 				return e
 			}
 		}
@@ -156,7 +157,7 @@ func (a *App) tick(first bool) {
 			if e == nil {
 				ids, e := newPlanAccounts(a, p, cfg, list)
 				if e == nil && len(ids) > 0 {
-					if _, e = a.start(ids, p.Test, "plan", true, p.ID, false); e == nil {
+					if _, e = a.start(ids, p.Test, "plan", p.ID, false); e == nil {
 						continue
 					}
 				}
@@ -167,7 +168,7 @@ func (a *App) tick(first bool) {
 		}
 		missed := !force && p.Missed == "skip" && now()-p.Next > 60
 		if !missed {
-			_, err := a.start(nil, p.Test, "plan", true, p.ID, !force)
+			_, err := a.start(nil, p.Test, "plan", p.ID, !force)
 			if err == nil || errors.Is(err, errBusy) {
 				continue
 			}
@@ -182,39 +183,10 @@ func (a *App) tick(first bool) {
 		a.mu.Unlock()
 	}
 }
-func (a *App) reconcileAll() {
-	var count int
-	if a.db.QueryRow("SELECT count(*) FROM owners").Scan(&count) != nil || count == 0 {
-		return
-	}
-	list, e := a.roster()
-	if e != nil {
-		return
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	// A replaced file receives a different opaque account ID. Do not let
-	// that replacement inherit the old owner's right to restore.
-	for _, t := range list {
-		var previous string
-		if e := a.db.QueryRow(`SELECT id FROM owners WHERE json_extract(data,'$.file_key')=? AND id<>? AND (json_extract(data,'$.route') IN ('demoted','recovery_pending') OR json_extract(data,'$.intent')!='') LIMIT 1`, digest(t.file.ID), t.ID).Scan(&previous); e == nil {
-			var o Ownership
-			if one(a.db, "SELECT data FROM owners WHERE id=?", &o, previous) == nil {
-				_ = a.conflict(previous, o, "identity_changed")
-				_ = a.conflict(t.ID, t.Ownership, "identity_changed")
-			}
-		}
-		if a.busy[t.ID] == "" {
-			if one(a.db, "SELECT data FROM owners WHERE id=?", &t.Ownership, t.ID) == nil {
-				_ = a.reconcile(t)
-			}
-		}
-	}
-}
 func (a *App) worker(first bool) {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
-	var nextCleanup, nextCheck, nextSync int64
+	var nextCleanup, nextCheck int64
 	for {
 		select {
 		case <-a.ctx.Done():
@@ -224,10 +196,6 @@ func (a *App) worker(first bool) {
 		a.mu.Lock()
 		cfg := a.cfg
 		a.mu.Unlock()
-		if now() >= nextSync {
-			a.reconcileAll()
-			nextSync = now() + 300
-		}
 		if now() >= nextCleanup {
 			_ = a.cleanup(0, now()-int64(cfg.Retention)*86400)
 			nextCleanup = now() + 3600
@@ -279,29 +247,12 @@ func (a *App) update() error {
 			event = "update_failed"
 		} else if before != a.current().Digest() {
 			event = "updated"
-			a.epoch++
-			_ = a.observeBank()
 		}
 		_ = logEvent(a.db, "updates", "", event, v)
 	})
 	return nil
 }
 
-// Check the digest on startup as well: an interrupted update or offline
-// replacement must not bypass the observation period.
-func (a *App) observeBank() error {
-	var old string
-	if e := optional(a.db, "SELECT data FROM settings WHERE key='bank_digest'", &old); e != nil {
-		return e
-	}
-	current := a.current().Digest()
-	if old != "" && old != current {
-		if e := a.guardLocked("bank_changed"); e != nil {
-			return e
-		}
-	}
-	return save(a.db, "settings", "bank_digest", current)
-}
 func (a *App) cleanup(from, to int64) error {
 	return transaction(a.db, func(tx *sql.Tx) error {
 		if _, e := tx.Exec(`DELETE FROM results WHERE time BETWEEN ? AND ? AND job IN (SELECT id FROM jobs WHERE json_extract(data,'$.status')!='running')`, from, to); e != nil {

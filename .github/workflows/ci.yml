@@ -14,10 +14,6 @@ permissions:
 
 env:
   PLUGIN_ID: cpa-codex-sentinel
-  # Host the smoke job loads the built library into; keep in step with the
-  # plugin ABI the plugin targets.
-  CPA_HOST_REPO: router-for-me/CLIProxyAPI
-  CPA_HOST_REF: v8.1.40
 
 jobs:
   web:
@@ -140,7 +136,7 @@ jobs:
 
   assets:
     name: Release assets
-    needs: [build, host-smoke]
+    needs: build
     runs-on: ubuntu-24.04
     steps:
       - name: Download platform assets
@@ -186,55 +182,3 @@ jobs:
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           (cd dist && sha256sum -c checksums.txt)
           gh release create "$GITHUB_REF_NAME" dist/*.zip dist/checksums.txt --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
-
-  host-smoke:
-    name: Host smoke linux/amd64
-    needs: test
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Download embedded console
-        uses: actions/download-artifact@v7
-        with:
-          name: web-embed
-          path: .
-
-      - name: Setup Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Install Zig
-        run: |
-          set -euo pipefail
-          PREFIX="${RUNNER_TEMP}/tools" bash scripts/install-tools.sh
-          echo "${RUNNER_TEMP}/tools/bin" >> "${GITHUB_PATH}"
-
-      # Leaves dist/cpa-codex-sentinel.so, the same artifact the store ships.
-      - name: Build native linux/amd64 plugin
-        run: make build GOOS=linux GOARCH=amd64
-
-      - name: Checkout CPA host ${{ env.CPA_HOST_REF }}
-        run: |
-          set -euo pipefail
-          git clone --depth 1 --branch "${CPA_HOST_REF}" "https://github.com/${CPA_HOST_REPO}.git" "${RUNNER_TEMP}/cli-proxy-api"
-
-      # The plugin host dlopens the library, so the host must be built with cgo.
-      - name: Build CPA host
-        env:
-          GOTOOLCHAIN: auto
-        run: |
-          set -euo pipefail
-          cd "${RUNNER_TEMP}/cli-proxy-api"
-          test "$(git rev-parse HEAD)" = d7cf8b619c3f817540e4b9ec5761bf1eec1cf7b2
-          CGO_ENABLED=1 go build -buildvcs=false -o "${RUNNER_TEMP}/cpa" ./cmd/server
-          cd examples/plugin/scheduler/go
-          CGO_ENABLED=1 go build -buildmode=c-shared -o "${RUNNER_TEMP}/scheduler.so" .
-
-      - name: Run host smoke test with and without a scheduler
-        run: |
-          python3 scripts/host-smoke.py "${RUNNER_TEMP}/cpa" "dist/${PLUGIN_ID}.so"
-          SENTINEL_TEST_SCHEDULER="${RUNNER_TEMP}/scheduler.so" python3 scripts/host-smoke.py "${RUNNER_TEMP}/cpa" "dist/${PLUGIN_ID}.so"

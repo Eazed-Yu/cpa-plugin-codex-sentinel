@@ -4,13 +4,10 @@ import type {
   ActionMode,
   BadgeTone,
   Config,
-  IsolationMode,
   Lang,
   MissedPolicy,
   Plan,
-  PlanScope,
   PresetKey,
-  SensitivityKey,
   TabId,
   TestConfig,
   TestMode,
@@ -44,9 +41,7 @@ export const TAB_ALIASES: Record<string, TabId> = {
 }
 
 export const MODES: TestMode[] = ["adaptive", "full", "audio_only", "fingerprint_only"]
-export const ACTIONS: ActionMode[] = ["record", "alert", "auto"]
-export const ISOLATION_MODES: IsolationMode[] = ["off", "manual", "all"]
-export const PLAN_SCOPES: PlanScope[] = ["enabled", "disabled", "all"]
+export const ACTIONS: ActionMode[] = ["record", "alert"]
 export const MISSED: MissedPolicy[] = ["skip", "once"]
 
 export const ZONES: string[] = [
@@ -65,8 +60,6 @@ export const ZONES: string[] = [
 export const MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,159}$/
 
 export type LabelKind =
-  | "health"
-  | "route"
   | "verdict"
   | "mode"
   | "action"
@@ -77,21 +70,6 @@ export type LabelKind =
   | "kind"
 
 const TONE_MAP: Record<LabelKind, Record<string, BadgeTone>> = {
-  health: {
-    unknown: "neutral",
-    healthy: "success",
-    suspect: "warning",
-    degraded: "danger",
-    recovering: "info",
-  },
-  route: {
-    unmanaged: "neutral",
-    demoted: "danger",
-    recovery_pending: "warning",
-    restored: "success",
-    manual_override: "violet",
-    conflict: "danger",
-  },
   verdict: {
     rule_match: "success",
     rule_miss: "warning",
@@ -100,7 +78,7 @@ const TONE_MAP: Record<LabelKind, Record<string, BadgeTone>> = {
     version_drift: "warning",
     family_mismatch: "danger",
     model_mismatch: "danger",
-    audio_unsupported: "neutral",
+    audio_unsupported: "warning",
     audio_mismatch: "danger",
     inconclusive: "neutral",
     unknown_model: "warning",
@@ -117,7 +95,6 @@ const TONE_MAP: Record<LabelKind, Record<string, BadgeTone>> = {
   action: {
     record: "neutral",
     alert: "warning",
-    auto: "info",
   },
   missed: {
     skip: "neutral",
@@ -173,30 +150,16 @@ export const TEST_PRESETS: Record<
 
 export const PRESET_ORDER: PresetKey[] = ["smart", "quick", "full", "custom"]
 
-export const SENSITIVITY: Record<
-  Exclude<SensitivityKey, "custom">,
-  Pick<Config, "threshold" | "bad_count" | "good_count" | "gap">
-> = {
-  careful: { threshold: 0.9, bad_count: 3, good_count: 3, gap: 30 },
-  balanced: { threshold: 0.8, bad_count: 2, good_count: 2, gap: 5 },
-  eager: { threshold: 0.7, bad_count: 1, good_count: 2, gap: 5 },
-}
-
 export interface ScenarioDef {
   index: number
   patch: Partial<Config>
   preset?: Exclude<PresetKey, "custom">
-  auto?: boolean
-  only?: ActionMode
 }
 
 export const SCENARIOS: ScenarioDef[] = [
   { index: 0, patch: { action: "record" }, preset: "smart" },
   { index: 1, patch: { action: "alert" } },
-  { index: 2, patch: { action: "auto", paused: false, ...SENSITIVITY.balanced }, auto: true },
-  { index: 3, patch: SENSITIVITY.careful },
-  { index: 4, patch: { budget: 100 }, preset: "quick" },
-  { index: 5, patch: { paused: true }, only: "auto" },
+  { index: 2, patch: { budget: 100 }, preset: "quick" },
 ]
 
 export interface PlanTemplateDef {
@@ -238,7 +201,7 @@ export function tipOf(
   const raw = value == null ? "" : String(value)
   if (!raw) return ""
   const tips = getMessages(lang).tips
-  if (kind === "health" || kind === "route" || kind === "verdict") {
+  if (kind === "verdict") {
     return (tips[kind] as Record<string, string>)[raw] ?? ""
   }
   return ""

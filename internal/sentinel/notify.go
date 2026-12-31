@@ -113,7 +113,7 @@ func enqueue(db interface {
 	if db == nil {
 		return errors.New("sentinel: database unavailable")
 	}
-	if c.Action == "record" {
+	if c.Action != "alert" {
 		return nil
 	}
 	if account == "" || event == "" {
@@ -156,7 +156,7 @@ func (a *App) deliver(ctx context.Context, c Config) error {
 
 	enabled := make(map[string]bool)
 	for _, channel := range enabledNotifyChannels(c) {
-		enabled[channel] = true
+		enabled[channel] = c.Action == "alert"
 	}
 
 	for _, channel := range notifyChannels {

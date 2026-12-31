@@ -59,7 +59,6 @@ import {
 } from "@/lib/format"
 import {
   MISSED,
-  PLAN_SCOPES,
   PLAN_TEMPLATES,
   TEST_PRESETS,
   ZONES,
@@ -74,7 +73,6 @@ interface PlanDraft {
   name: string
   enabled: boolean
   check_new_accounts: boolean
-  scope: Plan["scope"]
   test: EditableTest
   include: string[]
   exclude: string[]
@@ -130,7 +128,6 @@ function PlanEditorForm({
   )
 
   const selection = {
-    scope: draft.scope,
     include: pickMode === "some" ? uniqueValues(arr(draft.include)) : [],
     exclude: uniqueValues(arr(draft.exclude)),
     subscription: draft.subscription.trim(),
@@ -306,37 +303,6 @@ function PlanEditorForm({
           <Separator />
 
           <FieldGroup className="gap-3">
-            <Field>
-              <FieldTitle id="plan-scope">{ed.scope}</FieldTitle>
-              <ToggleGroup
-                type="single"
-                variant="outline"
-                size="sm"
-                className="flex-wrap"
-                value={draft.scope}
-                aria-labelledby="plan-scope"
-                aria-describedby="plan-scope-help"
-                onValueChange={(value) => {
-                  const scope = PLAN_SCOPES.find((item) => item === value)
-                  if (scope) setDraft({ ...draft, scope })
-                }}
-              >
-                {PLAN_SCOPES.map((scope) => (
-                  <ToggleGroupItem
-                    key={scope}
-                    value={scope}
-                    disabled={scope !== "enabled" && config.isolation !== "all"}
-                  >
-                    {msg.schedule.scopes[scope]}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-              <FieldDescription id="plan-scope-help">
-                {config.isolation !== "all"
-                  ? msg.schedule.isolationOff
-                  : `${msg.isolation.requirements} ${msg.isolation.notifications}`}
-              </FieldDescription>
-            </Field>
             <Field>
               <FieldTitle>{ed.accounts}</FieldTitle>
               <ToggleGroup
@@ -560,14 +526,13 @@ export function PlanEditorDialog() {
     if (!planEditor.open) return null
     if (planEditor.planId) {
       const existing = plans.find((p) => p.id === planEditor.planId)
-      return existing ? normalizePlan(existing) : null
+      return existing && !existing.retired ? normalizePlan(existing) : null
     }
     let next: Plan = {
       id: "",
       name: "",
       enabled: false,
       check_new_accounts: false,
-      scope: "enabled",
       test: normalizeTest(config.test),
       include: [],
       exclude: [],

@@ -15,12 +15,12 @@ var errEmpty = errors.New("no_available_accounts")
 var errBusy = errors.New("already_running")
 var errInput = errors.New("invalid_input")
 
-func (a *App) start(ids []string, test Test, source string, apply bool, plan string, dueOnly bool) (string, error) {
-	return a.startWithRetries(ids, test, source, apply, plan, dueOnly, nil, nil)
+func (a *App) start(ids []string, test Test, source, plan string, dueOnly bool) (string, error) {
+	return a.startWithRetries(ids, test, source, plan, dueOnly, nil)
 }
-func (a *App) startWithRetries(ids []string, test Test, source string, apply bool, plan string, dueOnly bool, retries map[string]bool, expected map[string]string) (string, error) {
+func (a *App) startWithRetries(ids []string, test Test, source, plan string, dueOnly bool, retries map[string]bool) (string, error) {
 	if test.Mode == "question" {
-		if source != "manual" || plan != "" || apply || retries != nil || test.question == nil || !modelPattern.MatchString(test.Model) {
+		if source != "manual" || plan != "" || retries != nil || test.question == nil || !modelPattern.MatchString(test.Model) {
 			return "", errInput
 		}
 		test.AudioCount, test.Rounds = 0, 0
@@ -37,65 +37,26 @@ func (a *App) startWithRetries(ids []string, test Test, source string, apply boo
 		return "", errBusy
 	}
 	c := a.cfg
-	planCheckNewAccounts := false
-	explicitIDs := len(ids) > 0
+	var p Plan
 	if plan != "" {
-		var p Plan
-		if one(a.db, "SELECT data FROM plans WHERE id=?", &p, plan) != nil || p.Test != test || dueOnly && (!p.Enabled || p.Next > now()) {
+		if one(a.db, "SELECT data FROM plans WHERE id=?", &p, plan) != nil || p.ID != plan || !p.valid() || p.Test != test {
 			return "", errInput
 		}
-		planCheckNewAccounts = p.CheckNewAccounts
-		if !explicitIDs {
-			for id, t := range list {
-				if !inScope(p, t) {
-					continue
-				}
-				if dueOnly {
-					var next int64
-					err := a.db.QueryRow("SELECT next FROM schedules WHERE plan=? AND account=?", plan, id).Scan(&next)
-					if err != nil && err != sql.ErrNoRows {
-						return "", err
-					}
-					if next > now() {
-						continue
-					}
-
-				}
-				ids = append(ids, id)
-			}
+		if dueOnly && (!p.Enabled || p.Next > now()) || ids != nil && (!p.Enabled || !p.CheckNewAccounts) {
+			return "", errInput
 		}
-	} else if len(ids) == 0 {
-		return "", errEmpty
 	}
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
-	targets := []target{}
-	var selected []string
-	sessions := map[string]string{}
-	for _, id := range ids {
-		t, ok := list[id]
-		t.plan = plan
-		if !ok || !eligible(c, t) || !sameRoute(t, source, expected[id]) {
-			continue
-		}
-		if a.busy[id] != "" || a.opening[id] {
-			if plan == "" {
-				return "", errBusy
-			}
-			continue
-		}
-		if t.Disabled {
-			sessions[id] = t.session
-		}
-		targets = append(targets, t)
-		selected = append(selected, id)
+	targets, e := a.selectTargets(list, ids, source, p, dueOnly)
+	if e != nil {
+		return "", e
 	}
-	if len(targets) == 0 {
-		return "", errEmpty
+	selected := make([]string, len(targets))
+	for i, t := range targets {
+		selected[i] = t.ID
 	}
 	j := Job{ID: uid(), Mode: test.Mode, Source: source, Status: "running", Started: now(), Total: len(targets), PlanID: plan}
 	b := a.current()
-	snap := Snapshot{Sessions: sessions, RetryFingerprint: retries, Config: c, Test: test, Apply: apply && (source == "plan" || c.AllowManual), IDs: selected, Version: bankVersion(b)}
+	snap := Snapshot{RetryFingerprint: retries, Config: c, Test: test, IDs: selected, Version: bankVersion(b)}
 	if test.question != nil {
 		snap.Question = &test.question.spec
 	}
@@ -107,10 +68,7 @@ func (a *App) startWithRetries(ids []string, test Test, source string, apply boo
 			return err
 		}
 		for _, t := range targets {
-			if err := save(tx, "accounts", t.ID, map[string]string{"name": t.Name, "subscription": t.Subscription}); err != nil {
-				return err
-			}
-			if plan != "" && planCheckNewAccounts {
+			if p.CheckNewAccounts {
 				if _, err := tx.Exec("INSERT OR IGNORE INTO plan_accounts(plan,account,seen) VALUES(?,?,?)", plan, t.ID, now()); err != nil {
 					return err
 				}
@@ -121,16 +79,15 @@ func (a *App) startWithRetries(ids []string, test Test, source string, apply boo
 	if e != nil {
 		return "", e
 	}
-	for _, t := range targets {
-		a.busy[t.ID] = j.ID
+	ctx, stop := context.WithCancel(a.ctx)
+	for i, t := range targets {
+		targets[i].ctx, a.busy[t.ID] = context.WithCancel(ctx)
 	}
 	if plan != "" {
 		a.plans[plan] = true
 	}
-	ctx, stop := context.WithCancel(a.ctx)
 	a.active[j.ID] = stop
 	a.progress.begin(j.ID, targets, snap)
-	epoch := a.epoch
 	a.spawn(func() {
 		defer stop()
 		defer func() {
@@ -142,9 +99,50 @@ func (a *App) startWithRetries(ids []string, test Test, source string, apply boo
 				delete(a.busy, t.ID)
 			}
 		}()
-		a.run(ctx, j, snap, b, targets, epoch, len(list))
+		a.run(ctx, j, snap, b, targets)
 	})
 	return j.ID, nil
+}
+
+// Caller holds mu so that pending disables and busy accounts cannot be admitted.
+func (a *App) selectTargets(list map[string]target, ids []string, source string, p Plan, dueOnly bool) ([]target, error) {
+	// Only an omitted manual selection or a full plan means all accounts.
+	// In particular, an exhausted retry must never expand to the roster.
+	if ids == nil && (source == "manual" || source == "plan" && p.ID != "") {
+		for id := range list {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	targets := []target{}
+	for _, id := range ids {
+		t, ok := list[id]
+		if !ok || !eligible(a.cfg, t) || a.disabling[id] || p.ID != "" && !inScope(p, t) {
+			continue
+		}
+		if dueOnly {
+			var next int64
+			err := a.db.QueryRow("SELECT next FROM schedules WHERE plan=? AND account=?", p.ID, id).Scan(&next)
+			if err != nil && err != sql.ErrNoRows {
+				return nil, err
+			}
+			if next > now() {
+				continue
+			}
+		}
+		if a.busy[id] != nil || a.opening[id] {
+			if p.ID == "" {
+				return nil, errBusy
+			}
+			continue
+		}
+		targets = append(targets, t)
+	}
+	if len(targets) == 0 {
+		return nil, errEmpty
+	}
+	return targets, nil
 }
 func (a *App) slot(ctx context.Context) bool {
 	for ctx.Err() == nil {
@@ -163,7 +161,7 @@ func (a *App) slot(ctx context.Context) bool {
 	}
 	return false
 }
-func (a *App) run(ctx context.Context, j Job, snap Snapshot, b *fingerprint.Bank, targets []target, epoch uint64, total int) {
+func (a *App) run(ctx context.Context, j Job, snap Snapshot, b *fingerprint.Bank, targets []target) {
 	watchers := make(map[string]*tracker, len(targets))
 	work := make(chan target, len(targets))
 	out := make(chan evidence, len(targets))
@@ -179,13 +177,16 @@ func (a *App) run(ctx context.Context, j Job, snap Snapshot, b *fingerprint.Bank
 		a.spawn(func() {
 			defer wg.Done()
 			for t := range work {
-				if !a.slot(ctx) {
+				acquired := a.slot(t.ctx)
+				if !acquired && ctx.Err() != nil {
 					return
 				}
-				r := a.inspectTarget(ctx, t, initial, snap, b)
-				a.mu.Lock()
-				a.slots--
-				a.mu.Unlock()
+				r := a.inspect(t.ctx, t, initial, snap, b)
+				if acquired {
+					a.mu.Lock()
+					a.slots--
+					a.mu.Unlock()
+				}
 				out <- r
 			}
 		})
@@ -229,116 +230,53 @@ func (a *App) run(ctx context.Context, j Job, snap Snapshot, b *fingerprint.Bank
 		j.Status = "cancelled"
 	} else if failed || j.Done != j.Total {
 		j.Status = "failed"
-		failed = true
-	}
-	invalid := ""
-	if ctx.Err() != nil {
-		invalid = "cancelled"
-	} else if snap.Apply && (a.epoch != epoch || snap.Version != bankVersion(a.current())) {
-		// Read-only checks retain their original snapshot and cannot write
-		// priority. Never turn their completed results into batch errors.
-		invalid = "config_changed"
-		j.Status = "failed"
-		j.Failed = j.Total
-		j.Skipped = 0
-	}
-	if !failed {
-		if err := a.finalize(targets, batch, snap, total, invalid); err != nil {
-			j.Status = "failed"
-			_ = logEvent(a.db, "audit", "", "commit_failed", j.ID)
-		}
 	}
 	a.progress.finish(j.ID, batch)
 	j.Finished = now()
 	if j.PlanID != "" {
-		a.reschedule(j, targets)
+		a.reschedule(j, batch)
 	}
 	_, _ = a.db.Exec("UPDATE jobs SET data=? WHERE id=?", encode(j), j.ID)
 }
-func (a *App) finalize(ts []target, batch map[string]evidence, snap Snapshot, total int, invalid string) error {
-	// Even read-only fingerprint checks update health and observation
-	// streaks. A manual question is not identity evidence.
-	if snap.Test.Mode == "question" {
+func (r Result) anomalous() bool {
+	return r.Mode != "question" && !r.Partial && r.Error == "" && (r.Verdict == "model_mismatch" || r.Verdict == "family_mismatch" || r.Verdict == "audio_mismatch")
+}
+
+func recordInspection(tx *sql.Tx, c Config, r Result) error {
+	if r.Mode == "question" || r.Error == "cancelled" || r.Error == "budget" && r.Requests == 0 {
 		return nil
 	}
-	negative := 0
-	valid := 0
-	err := transaction(a.db, func(tx *sql.Tx) error {
-		for i, t := range ts {
-			r, ok := batch[t.ID]
-			if !ok {
-				continue
-			}
-			if invalid != "" {
-				r.fail(invalid)
-			}
-			if t.Disabled || r.Isolated {
-				if err := finalizeObservation(tx, t, &r, snap); err != nil {
-					return err
-				}
-				batch[t.ID] = r
-				if _, err := tx.Exec("UPDATE results SET data=? WHERE id=?", encode(r.Result), r.ID); err != nil {
-					return err
-				}
-				continue
-			}
-			if e := optional(tx, "SELECT data FROM health WHERE id=?", &t.Health, t.ID); e != nil {
-				return e
-			}
-			if e := optional(tx, "SELECT data FROM owners WHERE id=?", &t.Ownership, t.ID); e != nil {
-				return e
-			}
-			policy := snap.Config
-			policy.Test = snap.Test
-			event := advance(&t.Health, r, policy, snap.Apply)
-			if event != "" {
-				if e := enqueue(tx, a.cfg, t.ID, event); e != nil {
-					return e
-				}
-			}
-			if v := vote(r, snap.Config); v != 0 {
-				valid++
-				if v < 0 {
-					negative++
-				}
-			}
-			if e := save(tx, "health", t.ID, t.Health); e != nil {
-				return e
-			}
-			r.Health = t.Health.Health
-			ts[i] = t
-			batch[t.ID] = r
-			if _, e := tx.Exec("UPDATE results SET data=? WHERE id=?", encode(r.Result), r.ID); e != nil {
-				return e
-			}
-		}
-		return nil
-	})
-	if err != nil || invalid != "" || !snap.Apply {
+	var s screening
+	if err := optional(tx, "SELECT data FROM accounts WHERE id=?", &s, r.Account); err != nil {
 		return err
 	}
-	if negative >= 2 && negative*2 >= valid && a.cfg.Action != "record" {
-		return a.guardLocked("mass_anomaly")
-	}
-	for _, t := range ts {
-		r, ok := batch[t.ID]
-		if !ok || t.Disabled || r.Isolated {
-			continue
-		}
-		p := a.adjust(t, r, total)
-		if p != r.PriorityAfter {
-			r.PriorityAfter = p
-			if _, e := a.db.Exec("UPDATE results SET data=? WHERE id=?", encode(r.Result), r.ID); e != nil {
-				return e
+	s.LastResult = r.Verdict
+	if r.Error == "" && !r.Partial {
+		if r.Screened {
+			if s.ScreenModel != r.Model {
+				s.Streak = 0
 			}
+			s.ScreenModel = r.Model
+			s.Streak++
+		} else {
+			s.Streak = 0
 		}
+	}
+	if err := save(tx, "accounts", r.Account, s); err != nil {
+		return err
+	}
+	if r.anomalous() {
+		return enqueue(tx, c, r.Account, "confirmed_anomaly")
 	}
 	return nil
 }
 
 // Replace a checkpoint and all its children atomically. Only the final
-// write advances job counters. Partial rows never participate in finalize.
+// write advances job counters, screening cadence and notifications.
 func (a *App) persist(r evidence, j *Job) error {
+	a.mu.Lock()
+	cfg := a.cfg
+	a.mu.Unlock()
 	return transaction(a.db, func(tx *sql.Tx) error {
 		if _, e := tx.Exec("DELETE FROM results WHERE id=?", r.ID); e != nil {
 			return e
@@ -358,6 +296,9 @@ func (a *App) persist(r evidence, j *Job) error {
 		}
 		if j == nil {
 			return nil
+		}
+		if err := recordInspection(tx, cfg, r.Result); err != nil {
+			return err
 		}
 		_, e := tx.Exec("UPDATE jobs SET data=? WHERE id=?", encode(j), j.ID)
 		return e
@@ -399,5 +340,5 @@ func (a *App) retry(id string) (string, error) {
 		done[r.Account] = !r.Partial && r.Error == "" && r.Verdict != "inconclusive" && r.Verdict != "unknown_model"
 	}
 	ids := slices.DeleteFunc(s.IDs, func(id string) bool { return done[id] })
-	return a.startWithRetries(ids, s.Test, "retry", false, "", false, retryFP, s.Sessions)
+	return a.startWithRetries(ids, s.Test, "retry", "", false, retryFP)
 }

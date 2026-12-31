@@ -50,6 +50,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { AccountName, DisableButton } from "@/components/sentinel/AccountActions"
 import { CollapsibleCard } from "@/components/sentinel/CollapsibleCard"
 import {
   ConfidenceBar,
@@ -111,7 +112,6 @@ export function HistoryPage() {
     handleAuthLost,
     confirm,
     loadState,
-    openAccountDrawer,
     openDetail,
     historyEpoch,
     historyPreset,
@@ -916,24 +916,16 @@ export function HistoryPage() {
               </TableHeader>
               <TableBody>
                 {rows.map((r) => {
-                  const changed =
-                    !r.isolated && Number(r.priority_before) !== Number(r.priority_after)
                   return (
                     <TableRow key={r.id}>
                       <TableCell className="pl-4 font-mono whitespace-nowrap text-muted-foreground">
                         {fmtTime(lang, r.time)}
                       </TableCell>
                       <TableCell
-                        className="font-semibold break-all whitespace-normal"
+                        className="max-w-60 font-semibold break-all whitespace-normal"
                         title={r.account}
                       >
-                        <button
-                          type="button"
-                          onClick={() => openAccountDrawer(r.account)}
-                          className="text-left transition-colors hover:text-info-foreground"
-                        >
-                          {r.name || acctLabel(r.account) || "—"}
-                        </button>
+                        <AccountName id={r.account} name={r.name} />
                       </TableCell>
                       <TableCell className="whitespace-normal">
                         <div className="flex flex-wrap items-center gap-1">
@@ -945,14 +937,6 @@ export function HistoryPage() {
                             <ToneBadge
                               text={checkError(lang, r.error)}
                               tone="neutral"
-                            />
-                          )}
-                          {changed && (
-                            <ToneBadge
-                              text={`${r.priority_before} → ${r.priority_after}`}
-                              tone="warning"
-                              help={msg.tips.priorityHigherFirst}
-                              className="font-mono"
                             />
                           )}
                         </div>
@@ -990,13 +974,16 @@ export function HistoryPage() {
                         )}
                       </TableCell>
                       <TableCell className="pr-4 text-right">
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          onClick={() => openDetail(r.id)}
-                        >
-                          {r.mode === "question" ? msg.detail.question.view : msg.app.actions.details}
-                        </Button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <DisableButton id={r.account} />
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => openDetail(r.id)}
+                          >
+                            {r.mode === "question" ? msg.detail.question.view : msg.app.actions.details}
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   )

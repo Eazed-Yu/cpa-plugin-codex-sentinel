@@ -88,6 +88,7 @@ export function AccountPicker({ id, label, selected, onChange }: AccountPickerPr
                 >
                   <Checkbox
                     checked={checked}
+                    disabled={account.disabled && !checked}
                     onCheckedChange={(v) => toggle(account.id, v === true)}
                   />
                   <span className="min-w-0 flex-1 truncate font-medium" title={account.id}>
@@ -102,7 +103,7 @@ export function AccountPicker({ id, label, selected, onChange }: AccountPickerPr
                   )}
                   {account.disabled && (
                     <ToneBadge
-                      text={`${msg.labels.flags.disabledShort} · ${account.observing ? msg.isolation.observing : msg.isolation.resting}`}
+                      text={msg.labels.flags.disabled}
                       tone="warning"
                       className="h-4 px-1.5 text-[10px]"
                     />

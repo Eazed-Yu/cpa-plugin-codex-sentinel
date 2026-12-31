@@ -1,19 +1,8 @@
 import * as React from "react"
-import { cn } from "cn"
-import {
-  ChevronDownIcon,
-  HistoryIcon,
-  PlayIcon,
-  RotateCcwIcon,
-} from "lucide-react"
+import { HistoryIcon, PlayIcon } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import {
@@ -25,15 +14,12 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { Spinner } from "@/components/ui/spinner"
+import { DisableButton } from "@/components/sentinel/AccountActions"
 import { AccountStatusBadges } from "@/components/sentinel/AccountTable"
-import { HelpTip } from "@/components/sentinel/HelpTip"
 import {
-  AccountResultBadge,
-  ConfidenceBar,
-  PriorityChip,
-  ResultBadge,
   ResultValueBadge,
-  ToneBadge,
+  ConfidenceBar,
+  ResultBadge,
 } from "@/components/sentinel/StatusBadge"
 import { useSentinel } from "@/context/sentinel-context"
 import { AuthError } from "@/lib/api"
@@ -43,26 +29,14 @@ import {
   canCheckAccount,
   fingerprintLabel,
   fmtShortTime,
-  fmtTime,
-  isAccountOwned,
 } from "@/lib/format"
-import { fmtMsg } from "@/lib/i18n"
 import type { Account, HistoryResponse, Result } from "@/types/api"
 
-function KV({
-  label,
-  help,
-  children,
-}: {
-  label: string
-  help?: string
-  children: React.ReactNode
-}) {
+function KV({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
         <span>{label}</span>
-        {help && <HelpTip text={help} />}
       </span>
       <div className="min-w-0 text-[12.5px] break-all">{children}</div>
     </div>
@@ -75,19 +49,14 @@ function AccountDrawerInner({ account }: { account: Account }) {
     msg,
     closeAccountDrawer,
     config,
-    canPatch,
     busy,
     apiCall,
     handleAuthLost,
     runTest,
-    restoreAccount,
-    releaseAccount,
     openDetail,
     openHistoryWith,
   } = useSentinel()
 
-  const [moreOpen, setMoreOpen] = React.useState(false)
-  const [openedAtSec] = React.useState(() => Date.now() / 1000)
   const [timeline, setTimeline] = React.useState<{
     accountId: string
     error: boolean
@@ -118,19 +87,6 @@ function AccountDrawerInner({ account }: { account: Account }) {
 
   const timelineLoading = timeline.accountId !== accountId
   const name = accountNameText(account)
-  const canRelease = [
-    "demoted",
-    "recovery_pending",
-    "restored",
-    "conflict",
-  ].includes(account.route)
-  const abnormalEnd =
-    account.recovered > account.first_bad
-      ? account.recovered
-      : account.health === "healthy"
-        ? account.changed
-        : openedAtSec
-
   const jumpToAccountHistory = () => {
     closeAccountDrawer()
     openHistoryWith({ account: account.id })
@@ -155,135 +111,15 @@ function AccountDrawerInner({ account }: { account: Account }) {
         <div className="flex flex-col gap-4 p-4">
           <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-surface-subtle p-3">
             <KV label={msg.accounts.drawer.latest}>
-              <AccountResultBadge account={account} onClick={jumpToAccountHistory} />
-            </KV>
-            <KV
-              label={msg.accounts.drawer.latestValid}
-              help={msg.accounts.drawer.latestValidTip}
-            >
               <ResultValueBadge
-                value={account.last_valid}
+                value={account.last_result}
                 onClick={jumpToAccountHistory}
               />
             </KV>
-            <KV label={msg.accounts.drawer.priority}>
-              <PriorityChip
-                priority={account.priority}
-                original={account.original}
-              />
+            <KV label="ID">
+              <span className="font-mono">{account.id}</span>
             </KV>
-            <KV label={msg.accounts.drawer.streak}>
-              {account.bad > 0 ? (
-                <Badge variant="danger" className="font-mono">
-                  {fmtMsg(msg.accounts.streakBad, { n: account.bad })}
-                </Badge>
-              ) : account.good > 0 ? (
-                <Badge variant="success" className="font-mono">
-                  {fmtMsg(msg.accounts.streakGood, { n: account.good })}
-                </Badge>
-              ) : (
-                <span className="text-muted-foreground">—</span>
-              )}
-            </KV>
-            {account.first_bad > 0 && (
-              <>
-                <KV label={msg.accounts.drawer.firstBad}>
-                  <span className="font-mono text-xs">
-                    {fmtTime(lang, account.first_bad)}
-                  </span>
-                </KV>
-                <KV label={msg.accounts.drawer.abnormalFor}>
-                  <Badge variant="warning" className="font-mono">
-                    {fmtMsg(msg.accounts.drawer.minutes, {
-                      n: Math.max(
-                        0,
-                        Math.floor((abnormalEnd - account.first_bad) / 60)
-                      ),
-                    })}
-                  </Badge>
-                </KV>
-              </>
-            )}
           </div>
-
-          <Collapsible open={moreOpen} onOpenChange={setMoreOpen}>
-            <CollapsibleTrigger asChild>
-              <button
-                type="button"
-                className="flex w-full items-center justify-between py-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
-              >
-                <span>{msg.app.actions.more}</span>
-                <ChevronDownIcon
-                  className={cn(
-                    "size-4 transition-transform",
-                    moreOpen && "rotate-180"
-                  )}
-                />
-              </button>
-            </CollapsibleTrigger>
-            <CollapsibleContent className="pt-2">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <KV label="ID">
-                  <span className="font-mono">{account.id}</span>
-                </KV>
-                <KV label={msg.accounts.drawer.changed}>
-                  <span className="font-mono">
-                    {fmtTime(lang, account.changed)}
-                  </span>
-                </KV>
-                <KV label={msg.accounts.drawer.recovered}>
-                  <span className="font-mono">
-                    {fmtTime(lang, account.recovered)}
-                  </span>
-                </KV>
-                <KV label={msg.accounts.drawer.lastVote}>
-                  <span className="font-mono">
-                    {fmtTime(lang, account.last_vote)}
-                  </span>
-                </KV>
-                {account.policy && (
-                  <KV label={msg.accounts.drawer.policyModel}>
-                    <Badge variant="neutral" className="font-mono">
-                      {account.policy}
-                    </Badge>
-                  </KV>
-                )}
-                {Boolean(account.failures) && (
-                  <KV label={msg.accounts.drawer.failures}>
-                    <Badge variant="danger" className="font-mono">
-                      {account.failures}
-                    </Badge>
-                  </KV>
-                )}
-                {Boolean(account.streak) && (
-                  <KV label={msg.accounts.drawer.audioStreak}>
-                    <Badge variant="info" className="font-mono">
-                      {account.streak}
-                    </Badge>
-                  </KV>
-                )}
-                {account.intent && (
-                  <KV label={msg.accounts.drawer.intent}>
-                    <Badge variant="warning">{account.intent}</Badge>
-                  </KV>
-                )}
-                {account.last_job && (
-                  <KV label={msg.accounts.drawer.lastJob}>
-                    <ToneBadge
-                      text={account.last_job}
-                      tone="violet"
-                      actionHint={msg.app.actions.clickToJobHistory}
-                      className="font-mono"
-                      onClick={() => {
-                        closeAccountDrawer()
-                        openHistoryWith({ job: account.last_job })
-                      }}
-                    />
-                  </KV>
-                )}
-              </div>
-            </CollapsibleContent>
-          </Collapsible>
 
           <Separator />
 
@@ -292,11 +128,7 @@ function AccountDrawerInner({ account }: { account: Account }) {
               <h4 className="text-[12.5px] font-semibold">
                 {msg.accounts.drawer.recentChecks}
               </h4>
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={jumpToAccountHistory}
-              >
+              <Button size="xs" variant="ghost" onClick={jumpToAccountHistory}>
                 <HistoryIcon data-icon="inline-start" />
                 {msg.accounts.drawer.allHistory}
               </Button>
@@ -362,30 +194,7 @@ function AccountDrawerInner({ account }: { account: Account }) {
           <PlayIcon data-icon="inline-start" />
           {msg.accounts.check}
         </Button>
-        {isAccountOwned(account) && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!canPatch || Boolean(busy[`restore:${account.id}`])}
-            onClick={() => void restoreAccount(account.id)}
-          >
-            <RotateCcwIcon data-icon="inline-start" />
-            {msg.accounts.restore}
-          </Button>
-        )}
-        {canRelease && (
-          <div className="inline-flex items-center gap-1">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={Boolean(busy[`release:${account.id}`])}
-              onClick={() => void releaseAccount(account.id)}
-            >
-              {msg.accounts.drawer.manageByHand}
-            </Button>
-            <HelpTip text={msg.accounts.drawer.manageByHandTip} />
-          </div>
-        )}
+        {!account.disabled && <DisableButton id={account.id} />}
       </SheetFooter>
     </>
   )

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
-	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -152,27 +151,19 @@ func request(t target, s Sample) map[string]any {
 }
 
 type streamHandle struct {
-	isolated bool
-	ID       string      `json:"stream_id"`
-	Headers  http.Header `json:"headers"`
-	Status   int         `json:"status_code"`
+	ID     string `json:"stream_id"`
+	Status int    `json:"status_code"`
 }
 
-func (h streamHandle) method(op string) string {
-	if h.isolated {
-		return "host.http." + op
-	}
-	return "host.model." + op
-}
 func (a *App) closeStream(h streamHandle) {
 	if h.ID != "" {
-		_ = a.call(h.method("stream_close"), map[string]string{"stream_id": h.ID}, &struct{}{})
+		_ = a.call("host.model.stream_close", map[string]string{"stream_id": h.ID}, &struct{}{})
 	}
 }
 
 // The synchronous ABI has no cancel handle before execute_stream returns.
 // Drain late handles within this instance's lifetime, even after the job times out.
-func (a *App) openStream(ctx context.Context, account string, req object, isolated bool) (streamHandle, error) {
+func (a *App) openStream(ctx context.Context, account string, req object) (streamHandle, error) {
 	type answer struct {
 		h streamHandle
 		e error
@@ -189,33 +180,9 @@ func (a *App) openStream(ctx context.Context, account string, req object, isolat
 					r.e = errors.New("host_callback_failed")
 				}
 			}()
-			if !isolated {
+			if r.e = ctx.Err(); r.e == nil {
 				r.e = a.call("host.model.execute_stream", req, &r.h)
-				return
 			}
-			r.h.isolated = true
-			var op struct {
-				ID string `json:"operation_id"`
-			}
-			if a.call("host.http.operation_open", struct{}{}, &op) != nil || op.ID == "" {
-				r.e = errors.New("operation_unavailable")
-				return
-			}
-			req["operation_id"] = op.ID
-			cancel := func() { _ = a.call("host.http.cancel", object{"operation_id": op.ID}, &struct{}{}) }
-			if ctx.Err() != nil {
-				cancel()
-				r.e = ctx.Err()
-				return
-			}
-			done := make(chan struct{})
-			stop := context.AfterFunc(ctx, func() { defer close(done); cancel() })
-			defer func() {
-				if !stop() {
-					<-done
-				}
-			}()
-			r.e = a.call("host.http.do_stream", req, &r.h)
 		}()
 		select {
 		case ch <- r:
@@ -234,39 +201,31 @@ func (a *App) probe(parent context.Context, t target, c Config, s *Sample) (stri
 	start := time.Now()
 	defer func() {
 		s.Elapsed = time.Since(start).Milliseconds()
-		if s.Error == "routing_mismatch" || s.Error == "config_changed" || s.Error == "isolated_blocked" {
+		if s.Error == "routing_mismatch" || s.Error == "config_changed" {
 			s.Answer, s.Numbers = "", 0
 		}
 	}()
 	ctx, cancel := context.WithTimeout(parent, time.Duration(c.Timeout)*time.Second)
 	defer cancel()
-	var credential isolatedCredential
-	before, e := a.freshCredential(t, &credential)
-	if e != nil || !t.strong {
+	if t.Disabled || !t.strong {
 		s.Error = "routing_mismatch"
 		return "", false
 	}
-	if before.Disabled != t.Disabled || before.Priority != t.Priority || before.present != t.present {
-		s.Error = "config_changed"
-		return "", false
-	}
-	if t.Disabled {
-		if before.Cooling || before.IsolationKey != t.IsolationKey {
-			s.Error = "isolated_blocked"
-			return "", false
-		}
-		if s.Error = credential.check(); s.Error != "" {
-			return "", false
-		}
-	}
-	if ctx.Err() != nil {
-		s.Error = classify(ctx.Err())
+	req := request(t, *s)
+	before, e := a.fresh(t)
+	if e != nil {
+		s.Error = "routing_mismatch"
 		return "", false
 	}
 	a.mu.Lock()
-	if t.Disabled && !a.stillObserving(t) {
+	if ctx.Err() != nil {
 		a.mu.Unlock()
-		s.Error = "isolated_blocked"
+		s.Error = classify(ctx.Err())
+		return "", false
+	}
+	if before.Disabled || a.disabling[t.ID] {
+		a.mu.Unlock()
+		s.Error = "config_changed"
 		return "", false
 	}
 	if a.opening[t.ID] || len(a.opening) >= a.cfg.Concurrency {
@@ -287,13 +246,7 @@ func (a *App) probe(parent context.Context, t target, c Config, s *Sample) (stri
 		openCtx, stop = context.WithDeadline(ctx, start.Add(firstNumberTimeout))
 		defer stop()
 	}
-	var req object
-	if t.Disabled {
-		req = credential.request(diagnosticBody(*s))
-	} else {
-		req = request(t, *s)
-	}
-	h, e := a.openStream(openCtx, t.ID, req, t.Disabled)
+	h, e := a.openStream(openCtx, t.ID, req)
 	var text string
 	switch {
 	case e == context.DeadlineExceeded && openCtx.Err() != nil && ctx.Err() == nil:
@@ -302,41 +255,22 @@ func (a *App) probe(parent context.Context, t target, c Config, s *Sample) (stri
 		s.Error = classify(e)
 	case h.ID == "":
 		s.Error = "incomplete"
-	case t.Disabled && s.Kind == "audio" && (h.Status == http.StatusBadRequest || h.Status == http.StatusUnprocessableEntity):
-		_, s.Error = a.readStream(ctx, h, s, start, t)
-	case h.Status >= 400 || t.Disabled && h.Status != 200:
+	case h.Status >= 400:
 		a.closeStream(h)
 		s.Error = "http_" + strconv.Itoa(h.Status)
 	default:
 		text, s.Error = a.readStream(ctx, h, s, start, t)
 	}
-	if t.Disabled && s.Error == "http_429" {
-		a.mu.Lock()
-		if a.backoff(t.ID, h.Headers) != nil {
-			s.Error = "commit_failed"
-		}
-		a.mu.Unlock()
-	}
 	if ctx.Err() != nil {
 		s.Error = classify(ctx.Err())
 		return "", true
 	}
-	// Only native attempts have CPA counter evidence. HTTP probes instead
-	// require the same disabled file revision and observation grant after EOF.
 	after, e := a.fresh(t)
-	if e == nil && (after.Priority != t.Priority || after.present != t.present || after.Disabled != t.Disabled || before.Priority != t.Priority) {
+	if e == nil && after.Disabled {
 		s.Error = "config_changed"
 		return "", true
 	}
-	if t.Disabled {
-		a.mu.Lock()
-		allowed := a.stillObserving(t)
-		a.mu.Unlock()
-		if e != nil || after.IsolationKey != t.IsolationKey || after.Cooling || !allowed && s.Error == "" {
-			s.Error = "isolated_blocked"
-			return "", true
-		}
-	} else if e != nil || s.Error == "" && after.file.Success <= before.file.Success || s.Error == "unsupported" && after.file.Failed <= before.file.Failed {
+	if e != nil || s.Error == "" && after.file.Success <= before.file.Success || s.Error == "unsupported" && after.file.Failed <= before.file.Failed {
 		s.Error = "routing_mismatch"
 		return "", true
 	}

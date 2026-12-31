@@ -12,9 +12,8 @@ import (
 
 type evidence struct {
 	Result
-	samples     []Sample
-	ranks       []fingerprint.Candidate
-	fingerprint bool
+	samples []Sample
+	ranks   []fingerprint.Candidate
 }
 
 var snapshotDate = regexp.MustCompile(`^(.+)-(20\d\d-?\d\d-?\d\d|\d{4})$`)
@@ -113,7 +112,7 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 	if snap.RetryFingerprint[t.ID] {
 		opt.Mode = "fingerprint_only"
 	}
-	r.Result = Result{Isolated: t.Disabled, ID: uid(), Job: j.ID, Source: j.Source, Account: t.ID, Name: t.Name, Mode: opt.Mode, Model: opt.Model, Health: t.Health.Health, Version: snap.Version, Threshold: c.Threshold, PriorityBefore: t.Priority, PriorityAfter: t.Priority, Verdict: "inconclusive"}
+	r.Result = Result{ID: uid(), Job: j.ID, Source: j.Source, Account: t.ID, Name: t.Name, Mode: opt.Mode, Model: opt.Model, Version: snap.Version, Threshold: c.Threshold, Verdict: "inconclusive"}
 	defer func() {
 		if recover() != nil {
 			r.fail("probe_error")
@@ -168,7 +167,7 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 				r.add(s, called)
 				if s.Error != "" {
 					r.Audio = "error"
-					if !t.Disabled && opt.Mode == "full" && s.Error != "routing_mismatch" && s.Error != "config_changed" && s.Error != "budget" && ctx.Err() == nil {
+					if opt.Mode == "full" && s.Error != "routing_mismatch" && s.Error != "config_changed" && s.Error != "budget" && ctx.Err() == nil {
 						audioFailure = s.Error
 						break
 					}
@@ -194,19 +193,16 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 			}
 		}
 	}
-	streak := t.Streak
-	if t.ScreenModel != opt.AudioModel {
+	streak := t.screen.Streak
+	if t.screen.ScreenModel != opt.AudioModel {
 		streak = 0
 	}
-	// Always collect recovery evidence instead of waiting for the periodic check.
-	forceRecovery := opt.Mode == "adaptive" && (t.Disabled || opt.Model == c.PolicyModel && (t.Health.Health == "degraded" || t.Health.Health == "recovering" || t.Health.Health == "suspect" || owned(t.Ownership)))
-	if !forceRecovery && !needFP(opt, c, r.Audio, streak) {
+	if !needFP(opt, c, r.Audio, streak) {
 		r.Screened = r.Audio == "correct"
 		return
 	}
 	r.Model = opt.Model
 	r.Actual = ""
-	r.fingerprint = true
 	r.PlannedRounds = opt.Rounds
 	r.Partial = true
 	r.Verdict = "inconclusive"

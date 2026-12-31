@@ -97,7 +97,7 @@ function ConnectionDialogBody() {
           </dd>
         </div>
         <div className="grid grid-cols-1 gap-1 sm:grid-cols-[96px_1fr] sm:items-center">
-          <dt className="text-muted-foreground">{msg.app.conn.autoHandling}</dt>
+          <dt className="text-muted-foreground">{msg.app.conn.manualDisable}</dt>
           <dd>
             {canPatch ? (
               <ToneBadge text={msg.app.conn.available} tone="success" dot />

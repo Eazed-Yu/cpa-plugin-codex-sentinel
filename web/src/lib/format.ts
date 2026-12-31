@@ -1,14 +1,10 @@
 import {
   ACTIONS,
-  ISOLATION_MODES,
   MISSED,
   MODES,
   MODEL_RE,
-  PLAN_SCOPES,
-  SENSITIVITY,
   TEST_PRESETS,
   dateLocale,
-  envHint,
   fmtMsg,
   getMessages,
 } from "@/lib/i18n"
@@ -19,10 +15,8 @@ import type {
   Job,
   Lang,
   Plan,
-  PlanScope,
   PresetKey,
   Result,
-  SensitivityKey,
   TestConfig,
   TrendRow,
 } from "@/types/api"
@@ -33,27 +27,14 @@ export const CONFIG_DEFAULTS: Config = {
   budget: 0,
   timeout: 120,
   period: 12,
-  isolation: "off",
-  skip_disabled: true,
-  skip_cooling: true,
+  skip_cooling: false,
   on_start: false,
   retention: 90,
   action: "record",
-  paused: false,
-  priority: -100,
   threshold: 0.8,
   min_samples: 3,
-  bad_count: 2,
-  good_count: 2,
-  gap: 5,
-  allow_audio: false,
-  allow_version: false,
-  allow_manual: false,
-  max_percent: 50,
-  exclude: [],
   audio_models: [],
   aliases: {},
-  policy_model: "",
   webhook: false,
   bark: false,
   telegram: false,
@@ -126,10 +107,9 @@ export function normalizeAliases(raw: unknown): Record<string, string> {
 
 export function normalizeConfig(raw: Partial<Config> | null | undefined): Config {
   const src = raw && typeof raw === "object" ? raw : {}
-  const out: Config = { ...clone(CONFIG_DEFAULTS), ...src }
+  const out: Config = clone(CONFIG_DEFAULTS)
   out.test = normalizeTest(src.test)
   out.action = src.action && ACTIONS.includes(src.action) ? src.action : "record"
-  out.exclude = arr(src.exclude).map(String).filter(Boolean)
   out.audio_models = arr(src.audio_models).map(String).filter(Boolean)
   out.aliases = normalizeAliases(src.aliases)
   out.concurrency = int(src.concurrency, CONFIG_DEFAULTS.concurrency)
@@ -137,24 +117,12 @@ export function normalizeConfig(raw: Partial<Config> | null | undefined): Config
   out.timeout = int(src.timeout, CONFIG_DEFAULTS.timeout)
   out.period = int(src.period, CONFIG_DEFAULTS.period)
   out.retention = int(src.retention, CONFIG_DEFAULTS.retention)
-  out.priority = int(src.priority, CONFIG_DEFAULTS.priority)
   out.threshold = num(src.threshold, CONFIG_DEFAULTS.threshold)
   out.min_samples = int(src.min_samples, CONFIG_DEFAULTS.min_samples)
-  out.bad_count = int(src.bad_count, CONFIG_DEFAULTS.bad_count)
-  out.good_count = int(src.good_count, CONFIG_DEFAULTS.good_count)
-  out.gap = int(src.gap, CONFIG_DEFAULTS.gap)
-  out.max_percent = int(src.max_percent, CONFIG_DEFAULTS.max_percent)
   out.cooldown = int(src.cooldown, CONFIG_DEFAULTS.cooldown)
-  out.policy_model = src.policy_model == null ? "" : String(src.policy_model)
-  out.isolation = src.isolation && ISOLATION_MODES.includes(src.isolation) ? src.isolation : "off"
-  out.skip_disabled = true
   const boolKeys = [
     "skip_cooling",
     "on_start",
-    "paused",
-    "allow_audio",
-    "allow_version",
-    "allow_manual",
     "webhook",
     "bark",
     "telegram",
@@ -168,33 +136,13 @@ export function normalizeConfig(raw: Partial<Config> | null | undefined): Config
 
 export function normalizeAccount(raw: Partial<Account> | null | undefined): Account {
   const src = raw && typeof raw === "object" ? raw : {}
-  const original =
-    src.original === null || src.original === undefined
-      ? null
-      : Number.isFinite(Number(src.original))
-        ? Number(src.original)
-        : null
   return {
-    ...src,
     id: src.id == null ? "" : String(src.id),
     name: src.name == null ? "" : String(src.name),
     subscription: src.subscription == null ? "" : String(src.subscription),
-    priority: int(src.priority, 0),
     disabled: Boolean(src.disabled),
-    observing: src.observing === true,
-    isolation_key: typeof src.isolation_key === "string" ? src.isolation_key : "",
-    isolated_result: String(src.isolated_result || ""),
     cooling: Boolean(src.cooling),
-    health: String(src.health || ""),
-    route: String(src.route || ""),
     last_result: String(src.last_result || ""),
-    last_valid: src.last_valid === undefined ? 0 : src.last_valid,
-    first_bad: int(src.first_bad, 0),
-    recovered: int(src.recovered, 0),
-    changed: int(src.changed, 0),
-    bad: int(src.bad, 0),
-    good: int(src.good, 0),
-    original,
   }
 }
 
@@ -203,9 +151,9 @@ export function normalizePlan(raw: Partial<Plan> | null | undefined): Plan {
   return {
     id: String(src.id || ""),
     name: String(src.name || ""),
-    enabled: Boolean(src.enabled),
+    enabled: !src.retired && Boolean(src.enabled),
     check_new_accounts: src.check_new_accounts === true,
-    scope: src.scope && PLAN_SCOPES.includes(src.scope) ? src.scope : "enabled",
+    retired: src.retired === true,
     test: normalizeTest(src.test),
     include: arr(src.include).map(String).filter(Boolean),
     exclude: arr(src.exclude).map(String).filter(Boolean),
@@ -388,13 +336,6 @@ export function testPreset(test: TestConfig): PresetKey {
   return "custom"
 }
 
-export function currentSensitivity(cfg: Config): SensitivityKey {
-  for (const name of Object.keys(SENSITIVITY) as Array<Exclude<SensitivityKey, "custom">>) {
-    if (matchesPatch(cfg, SENSITIVITY[name])) return name
-  }
-  return "custom"
-}
-
 export function audioAllowed(audioModels: string[], model: string): boolean {
   return arr(audioModels).includes(String(model || "").trim())
 }
@@ -418,8 +359,7 @@ export function runBudgetNote(
   count: number,
   test: TestConfig,
   config: Config,
-  requestsToday: number,
-  isolatedCount: number
+  requestsToday: number
 ): string {
   const c = getMessages(lang).confirm
   const { base, max } = testCalls(test, config.audio_models)
@@ -435,10 +375,6 @@ export function runBudgetNote(
     } else if (available < count * max) {
       note += c.budgetNoReplace
     }
-  }
-  if (isolatedCount) {
-    note += fmtMsg(c.isolatedNote, { count: isolatedCount })
-    if (test.mode === "adaptive") note += c.isolatedAdaptive
   }
   return note
 }
@@ -478,32 +414,18 @@ export function validateTest(lang: Lang, test: Partial<TestConfig>): string {
   return ""
 }
 
-export function isFlagged(account: Account): boolean {
-  return (
-    ["suspect", "degraded"].includes(account.health) ||
-    ["demoted", "conflict", "recovery_pending"].includes(account.route)
-  )
+export function isMismatch(verdict?: string): boolean {
+  return verdict === "model_mismatch" || verdict === "family_mismatch" || verdict === "audio_mismatch"
 }
 
-export function isAccountOwned(account: Account): boolean {
-  return (
-    account.route === "demoted" ||
-    account.route === "recovery_pending" ||
-    Boolean(account.intent)
-  )
+export function isFlagged(account: Account): boolean {
+  return !account.disabled && isMismatch(account.last_result)
 }
 
 export function attentionRank(account: Account): number {
+  if (account.disabled) return 3
   if (isFlagged(account)) return 0
-  if (
-    account.route === "restored" ||
-    account.route === "manual_override" ||
-    (account.original !== null && Number(account.original) !== Number(account.priority))
-  ) {
-    return 1
-  }
-  if (account.disabled || account.cooling) return 2
-  return 3
+  return account.last_result === "audio_unsupported" ? 1 : 2
 }
 
 export function accountNameText(account: Account): string {
@@ -534,28 +456,18 @@ export function isValidZone(zone: string): boolean {
   }
 }
 
-export function canCheckAccount(
-  account: Account,
-  config: Config,
-  scope: "manual" | PlanScope = "manual"
-): boolean {
-  if (!account.disabled) {
-    return scope !== "disabled" && !(account.cooling && config.skip_cooling)
-  }
-  if (!account.observing || !account.isolation_key || account.cooling || scope === "enabled") {
-    return false
-  }
-  return config.isolation === "all" || (scope === "manual" && config.isolation === "manual")
+export function canCheckAccount(account: Account, config: Config): boolean {
+  return Boolean(account.id) && !account.disabled && !(account.cooling && config.skip_cooling)
 }
 
 export function planAccounts(
   accounts: Account[],
   config: Config,
-  plan: Pick<Plan, "scope" | "include" | "exclude" | "subscription">
+  plan: Pick<Plan, "include" | "exclude" | "subscription">
 ): Account[] {
   return accounts.filter(
     (a) =>
-      canCheckAccount(a, config, plan.scope) &&
+      canCheckAccount(a, config) &&
       (!plan.include.length || plan.include.includes(a.id)) &&
       !plan.exclude.includes(a.id) &&
       (!plan.subscription || plan.subscription === a.subscription)
@@ -564,7 +476,7 @@ export function planAccounts(
 
 export function planScopeText(lang: Lang, plan: Plan): string {
   const s = getMessages(lang).schedule
-  const parts = [s.scopes[plan.scope]]
+  const parts = [s.enabledOnly]
   if (plan.include.length) parts.push(fmtMsg(s.chosenAccounts, { n: plan.include.length }))
   if (plan.subscription) parts.push(plan.subscription)
   if (plan.exclude.length) parts.push(fmtMsg(s.excluded, { n: plan.exclude.length }))
@@ -660,8 +572,7 @@ export type SettingsDraft = Omit<
 export function validateSettings(
   lang: Lang,
   d: SettingsDraft,
-  aliasesText: string,
-  canPatch: boolean
+  aliasesText: string
 ): { field: string; message: string; alias?: boolean } {
   const m = getMessages(lang)
   const checks: Array<[string, number | "", number, number, string]> = [
@@ -670,12 +581,7 @@ export function validateSettings(
     ["timeout", d.timeout, 1, 900, m.settings.timeout],
     ["budget", d.budget, 0, 10000000, m.settings.budget],
     ["retention", d.retention, 1, 3650, m.settings.retention],
-    ["priority", d.priority, -1000000, 1000000, m.settings.priority],
     ["min-samples", d.min_samples, 1, 1000, m.settings.minSamples],
-    ["bad-count", d.bad_count, 1, 100, m.settings.badCount],
-    ["good-count", d.good_count, 1, 100, m.settings.goodCount],
-    ["gap", d.gap, 0, 43200, m.settings.gap],
-    ["max-percent", d.max_percent, 0, 100, m.settings.maxPercent],
     ["cooldown", d.cooldown, 0, 43200, m.settings.cooldown],
   ]
   for (const [id, value, min, max, fieldLabel] of checks) {
@@ -697,10 +603,6 @@ export function validateSettings(
     audio_count: d.test.audio_count === "" ? Number.NaN : Number(d.test.audio_count),
   })
   if (testIssue) return { field: "settings-model", message: testIssue }
-  const policyIssue = modelNameIssue(lang, d.policy_model)
-  if (policyIssue) {
-    return { field: "cfg-policy-model", message: `${m.settings.policyModel}: ${policyIssue}` }
-  }
   for (const model of arr(d.audio_models)) {
     const issue = modelNameIssue(lang, model)
     if (issue) {
@@ -712,9 +614,6 @@ export function validateSettings(
   }
   const aliasCheck = aliasesIssue(lang, aliasesText)
   if (aliasCheck.error) return { field: "cfg-aliases", message: aliasCheck.error, alias: true }
-  if (d.action === "auto" && !canPatch) {
-    return { field: "cfg-action-auto", message: envHint(lang) }
-  }
   return { field: "", message: "" }
 }
 
@@ -730,27 +629,14 @@ export function buildConfigPayload(lang: Lang, d: SettingsDraft, aliasesText: st
   payload.budget = int(d.budget, 0)
   payload.timeout = int(d.timeout, 120)
   payload.period = int(d.period, 12)
-  payload.isolation = ISOLATION_MODES.includes(d.isolation) ? d.isolation : "off"
-  payload.skip_disabled = true
   payload.skip_cooling = Boolean(d.skip_cooling)
   payload.on_start = Boolean(d.on_start)
   payload.retention = int(d.retention, 90)
   payload.action = ACTIONS.includes(d.action) ? d.action : "record"
-  payload.paused = Boolean(d.paused)
-  payload.priority = int(d.priority, -100)
   payload.threshold = num(d.threshold, 0.8)
   payload.min_samples = int(d.min_samples, 3)
-  payload.bad_count = int(d.bad_count, 2)
-  payload.good_count = int(d.good_count, 2)
-  payload.gap = int(d.gap, 5)
-  payload.allow_audio = Boolean(d.allow_audio)
-  payload.allow_version = Boolean(d.allow_version)
-  payload.allow_manual = Boolean(d.allow_manual)
-  payload.max_percent = int(d.max_percent, 50)
-  payload.exclude = uniqueValues(arr(d.exclude))
   payload.audio_models = uniqueValues(arr(d.audio_models))
   payload.aliases = aliasCheck.error ? {} : aliasCheck.value
-  payload.policy_model = String(d.policy_model || "").trim()
   payload.webhook = Boolean(d.webhook)
   payload.bark = Boolean(d.bark)
   payload.telegram = Boolean(d.telegram)
@@ -785,7 +671,6 @@ export const CSV_COLUMNS: Array<keyof Result> = [
   "verdict",
   "reason",
   "error",
-  "health",
   "version",
   "valid",
   "top",
@@ -795,13 +680,10 @@ export const CSV_COLUMNS: Array<keyof Result> = [
   "ttfb",
   "elapsed",
   "threshold",
-  "priority_before",
-  "priority_after",
   "screened",
   "partial",
   "planned_rounds",
   "rounds",
-  "isolated",
 ]
 
 export function csvCell(value: unknown): string {

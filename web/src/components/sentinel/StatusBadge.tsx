@@ -1,27 +1,20 @@
 import * as React from "react"
 import { cn } from "cn"
-import { ArrowRightIcon, InfinityIcon } from "lucide-react"
+import { InfinityIcon } from "lucide-react"
 
 import { ActionHoverCard } from "@/components/sentinel/ActionHoverCard"
 import { Badge } from "@/components/ui/badge"
-import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@/components/ui/hover-card"
 import { Progress } from "@/components/ui/progress"
 import { useSentinel } from "@/context/sentinel-context"
 import {
   fingerprintLabel,
-  fmtTime,
   inProgress,
   isScreened,
   pctValue,
   probabilityLabel,
-  toDate,
 } from "@/lib/format"
 import { checkError, labelOf, tipOf, toneOf, type LabelKind } from "@/lib/i18n"
-import type { Account, BadgeTone, Result } from "@/types/api"
+import type { BadgeTone, Result } from "@/types/api"
 
 const DOT_CLASS: Record<BadgeTone, string> = {
   neutral: "bg-muted-foreground/70",
@@ -159,24 +152,7 @@ interface ResultBadgeProps {
   onClick?: () => void
 }
 
-export function ResultBadge(props: ResultBadgeProps) {
-  const { msg } = useSentinel()
-  if (!props.result.isolated) return <VerdictBadge {...props} />
-  return (
-    <span className="inline-flex flex-wrap items-center gap-1">
-      <VerdictBadge {...props} />
-      <ToneBadge
-        text={msg.isolation.badge}
-        tone="violet"
-        help={msg.isolation.resultTip}
-        actionHint={msg.app.actions.clickToDetail}
-        onClick={props.onClick}
-      />
-    </span>
-  )
-}
-
-function VerdictBadge({ result, onClick }: ResultBadgeProps) {
+export function ResultBadge({ result, onClick }: ResultBadgeProps) {
   const { lang, msg } = useSentinel()
   const actionHint = onClick ? msg.app.actions.clickToDetail : undefined
 
@@ -255,68 +231,20 @@ function VerdictBadge({ result, onClick }: ResultBadgeProps) {
   )
 }
 
-export function AccountResultBadge({
-  account,
-  onClick,
-}: {
-  account: Account
-  onClick: () => void
-}) {
-  const { msg } = useSentinel()
-  if (!account.disabled || !account.observing) {
-    return <ResultValueBadge value={account.last_result} onClick={onClick} />
-  }
-  return (
-    <span className="inline-flex flex-wrap items-center gap-1">
-      {account.isolated_result ? (
-        <EnumBadge
-          kind="verdict"
-          value={account.isolated_result}
-          dot
-          actionHint={msg.app.actions.clickToHistory}
-          onClick={onClick}
-        />
-      ) : (
-        <span className="text-muted-foreground">{msg.isolation.noResult}</span>
-      )}
-      <ToneBadge text={msg.isolation.badge} tone="violet" help={msg.isolation.resultTip} />
-    </span>
-  )
-}
-
 export function ResultValueBadge({
   value,
   onClick,
 }: {
-  value: string | number | null | undefined
-  onClick?: () => void
+  value: string
+  onClick: () => void
 }) {
-  const { lang, msg } = useSentinel()
-  if (value === null || value === undefined || value === "") {
-    return <span className="text-muted-foreground">—</span>
-  }
-  const text = String(value)
-  if (typeof value === "number" || /^\d+$/.test(text)) {
-    if (toDate(value)) return <span className="font-mono text-xs">{fmtTime(lang, value)}</span>
-  }
-  if (text === "matched") {
-    return (
-      <ToneBadge
-        text={msg.labels.flags.passed}
-        tone="success"
-        dot
-        help={msg.tips.passedMayBeAudio}
-        actionHint={onClick ? msg.app.actions.clickToHistory : undefined}
-        onClick={onClick}
-      />
-    )
-  }
+  const { msg } = useSentinel()
   return (
     <EnumBadge
       kind="verdict"
-      value={text}
+      value={value}
       dot
-      actionHint={onClick ? msg.app.actions.clickToHistory : undefined}
+      actionHint={msg.app.actions.clickToHistory}
       onClick={onClick}
     />
   )
@@ -347,46 +275,6 @@ export function ConfidenceBar({
         {probabilityLabel(probability)}
       </span>
     </div>
-  )
-}
-
-export function PriorityChip({
-  priority,
-  original,
-}: {
-  priority: number
-  original: number | null
-}) {
-  const { msg } = useSentinel()
-  const changed = original !== null && Number(original) !== Number(priority)
-
-  return (
-    <HoverCard openDelay={160} closeDelay={80}>
-      <HoverCardTrigger asChild>
-        <div className="inline-flex cursor-help items-center gap-1 font-mono text-xs">
-          <Badge variant={changed ? "warning" : "neutral"} className="font-mono">
-            {priority}
-          </Badge>
-          {changed && (
-            <span className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground">
-              <ArrowRightIcon className="size-2.5 rotate-180" />
-              {original}
-            </span>
-          )}
-        </div>
-      </HoverCardTrigger>
-      <HoverCardContent side="top" className="flex flex-col gap-1.5">
-        <p className="text-muted-foreground">{msg.tips.priorityHigherFirst}</p>
-        {changed && (
-          <div className="flex items-center justify-between border-t border-border pt-1.5 font-mono">
-            <span className="text-muted-foreground">{msg.accounts.drawer.priority}</span>
-            <span>
-              {original} → {priority}
-            </span>
-          </div>
-        )}
-      </HoverCardContent>
-    </HoverCard>
   )
 }
 

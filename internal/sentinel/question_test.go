@@ -5,11 +5,8 @@ import (
 	"testing"
 )
 
-// Regression: a question must not be replayable or become policy evidence,
-// even when the host enables manual policy votes.
 func TestQuestionManualBoundary(t *testing.T) {
 	cfg := defaults()
-	cfg.AllowManual = true
 	q := questionSpec{Prompt: "private-prompt", Match: "regex", Pattern: "^private-rule$"}
 	opt := cfg.Test
 	opt.Mode = "question"
@@ -24,20 +21,16 @@ func TestQuestionManualBoundary(t *testing.T) {
 	var app App // no host or database: rejection must precede roster access
 	for _, tc := range []struct {
 		source, plan string
-		apply        bool
 	}{
-		{"manual", "", true}, {"plan", "p", false}, {"retry", "", false}, {"manual", "p", false},
+		{"plan", "p"}, {"retry", ""}, {"manual", "p"},
 	} {
-		if _, err := app.start([]string{"target"}, opt, tc.source, tc.apply, tc.plan, false); err != errInput {
+		if _, err := app.start([]string{"target"}, opt, tc.source, tc.plan, false); err != errInput {
 			t.Fatalf("accepted unsafe submission: %+v", tc)
 		}
 	}
 	snap := Snapshot{Test: opt, Question: &opt.question.spec}
 	if strings.Contains(encode(snap.Test), "private-") {
 		t.Fatal("question leaked into reusable test config")
-	}
-	if err := app.finalize(nil, nil, snap, 0, ""); err != nil {
-		t.Fatal(err)
 	}
 }
 

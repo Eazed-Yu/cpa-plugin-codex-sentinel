@@ -1,54 +1,56 @@
 package sentinel
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 )
 
 // Host-only fields never enter an exported account or a snapshot.
 type entry struct {
-	ID, Name, Email, Provider, Source string
-	Index                             string `json:"auth_index"`
-	Disabled, Unavailable             bool
-	ModTime                           time.Time `json:"modtime"`
-	Retry                             time.Time `json:"next_retry_after"`
-	Priority, Success, Failed         int
+	ID, Name, Email, Provider, Source, Status string
+	Index                                     string `json:"auth_index"`
+	Disabled, Unavailable                     bool
+	ModTime                                   time.Time `json:"modtime"`
+	Retry                                     time.Time `json:"next_retry_after"`
+	Success, Failed                           int
 }
+type screening struct {
+	LastResult  string `json:"last_result"`
+	ScreenModel string `json:"screen_model"`
+	Streak      int    `json:"streak"`
+}
+
 type target struct {
-	watch   *tracker
-	session string
-	plan    string
+	watch *tracker
+	ctx   context.Context
 	Account
-	file    entry
-	present bool
-	strong  bool
+	file         entry
+	strong       bool
+	fileDisabled bool
+	screen       screening
 }
 
 var errRoute = errors.New("routing_mismatch")
 
 func digest(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:16]) }
 func (a *App) readFile(f entry) (target, error) {
-	return a.readCredential(f, nil)
-}
-func (a *App) readCredential(f entry, credential *isolatedCredential) (target, error) {
-	if f.Source != "file" || f.Provider != "codex" || f.Index == "" || f.ID == "" || f.Name == "" {
+	if f.Source != "file" || f.Provider != "codex" || strings.TrimSpace(f.Index) == "" || strings.TrimSpace(f.ID) == "" || strings.TrimSpace(f.Name) == "" {
 		return target{}, errRoute
 	}
 	var r struct {
 		Index string `json:"auth_index"`
 		Name  string
 		JSON  *struct {
-			isolatedCredential
+			Disabled bool
 			Email    string
 			Type     string
-			Priority json.RawMessage
 			Account  string `json:"account_id"`
 			Plan     string `json:"plan_type"`
 			Token    string `json:"id_token"`
@@ -58,9 +60,6 @@ func (a *App) readCredential(f entry, credential *isolatedCredential) (target, e
 		return target{}, errRoute
 	}
 	m := r.JSON
-	if !f.Disabled && m.Disabled {
-		return target{}, errRoute
-	}
 	email := strings.ToLower(strings.TrimSpace(m.Email))
 	if email != "" && f.Email != "" && !strings.EqualFold(f.Email, email) {
 		return target{}, errRoute
@@ -84,18 +83,6 @@ func (a *App) readCredential(f entry, credential *isolatedCredential) (target, e
 	if !modelPattern.MatchString(m.Plan) || len(m.Plan) > 32 {
 		m.Plan = "unknown"
 	}
-	present := len(m.Priority) > 0 && string(m.Priority) != "null"
-	p := 0
-	if present {
-		v, err := strconv.Atoi(strings.Trim(string(m.Priority), `"`))
-		if err != nil {
-			return target{}, errRoute
-		}
-		p = v
-	}
-	if p != f.Priority {
-		return target{}, errRoute
-	}
 	id := digest(strings.Join([]string{f.ID, f.Index, email, m.Account}, "\x00"))
 	label := strings.SplitN(email, "@", 2)[0]
 	if label == "" {
@@ -103,26 +90,20 @@ func (a *App) readCredential(f entry, credential *isolatedCredential) (target, e
 	}
 	rs := []rune(label)
 	label = fmt.Sprintf("%s*** · %s", string(rs[:min(2, len(rs))]), id[:6])
-	var key string
-	if f.Disabled && m.Disabled && !f.ModTime.IsZero() {
-		key = digest(id + ":" + f.ModTime.UTC().Format(time.RFC3339Nano))
-		if credential != nil {
-			*credential = m.isolatedCredential
-			credential.account = m.Account
-		}
-	}
-	return target{Account: Account{IsolationKey: key, ID: id, Name: label, Subscription: m.Plan, Priority: f.Priority, PriorityPresent: present, Disabled: f.Disabled, Cooling: f.Unavailable || f.Retry.After(time.Now()), Health: Health{Health: "unknown"}, Ownership: Ownership{Route: "unmanaged"}}, file: f, present: present, strong: email != "" || m.Account != ""}, nil
+	return target{
+		Account:      Account{ID: id, Name: label, Subscription: m.Plan, Disabled: f.Disabled || f.Status == "disabled" || m.Disabled, Cooling: f.Unavailable || f.Retry.After(time.Now())},
+		file:         f,
+		fileDisabled: m.Disabled,
+		strong:       strings.TrimSpace(m.Email) != "" || strings.TrimSpace(m.Account) != "",
+	}, nil
 }
 func (a *App) fresh(t target) (target, error) {
-	return a.freshCredential(t, nil)
-}
-func (a *App) freshCredential(t target, credential *isolatedCredential) (target, error) {
 	var r struct{ Auth entry }
-	if a.call("host.auth.get_runtime", map[string]string{"auth_index": t.file.Index}, &r) != nil || r.Auth.ID != t.file.ID || r.Auth.Index != t.file.Index {
+	if a.call("host.auth.get_runtime", map[string]string{"auth_index": t.file.Index}, &r) != nil || r.Auth.ID != t.file.ID || r.Auth.Index != t.file.Index || r.Auth.Name != t.file.Name {
 		return target{}, errRoute
 	}
-	u, e := a.readCredential(r.Auth, credential)
-	if e != nil || u.ID != t.ID {
+	u, e := a.readFile(r.Auth)
+	if e != nil || !u.strong || u.ID != t.ID {
 		return target{}, errRoute
 	}
 	return u, nil
@@ -132,33 +113,25 @@ func (a *App) roster() (map[string]target, error) {
 	if e := a.call("host.auth.list", struct{}{}, &out); e != nil {
 		return nil, errors.New("credential_list_unavailable")
 	}
+	// Both host reads resolve only by index. An ambiguous index cannot safely
+	// identify a file for either a model request or a status change.
+	counts := make(map[string]int, len(out.Files))
+	for _, f := range out.Files {
+		counts[strings.TrimSpace(f.Index)]++
+	}
 	list := map[string]target{}
 	for _, f := range out.Files {
-		if f.Provider != "codex" || f.Source != "file" {
+		if f.Provider != "codex" || f.Source != "file" || counts[f.Index] != 1 {
 			continue
 		}
 		u, e := a.readFile(f)
 		if e != nil {
 			continue
 		}
-		if e = optional(a.db, "SELECT data FROM health WHERE id=?", &u.Health, u.ID); e != nil {
+		if e = optional(a.db, "SELECT data FROM accounts WHERE id=?", &u.screen, u.ID); e != nil {
 			return nil, e
 		}
-		if e = optional(a.db, "SELECT data FROM owners WHERE id=?", &u.Ownership, u.ID); e != nil {
-			return nil, e
-		}
-		if u.Disabled {
-			var obs observation
-			if e = loadObservation(a.db, u.ID, &obs); e != nil {
-				return nil, e
-			}
-			u.Observing = obs.matches(u)
-			if u.Observing {
-				u.session = obs.Session
-				u.IsolatedResult = obs.LastResult
-			}
-			u.Cooling = u.Cooling || obs.Until > now()
-		}
+		u.LastResult = u.screen.LastResult
 		list[u.ID] = u
 	}
 	return list, nil

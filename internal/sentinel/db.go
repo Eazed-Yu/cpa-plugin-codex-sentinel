@@ -26,9 +26,11 @@ var schema string
 //go:embed migrations/002.sql
 var migration002 string
 
+//go:embed migrations/003.sql
+var migration003 string
+
 type App struct {
 	progress      progressBook
-	isolated      map[string]context.CancelFunc // cancel only the account being rested
 	budgetChanged chan struct{}
 	db            *sql.DB
 	lock          *os.File
@@ -38,11 +40,10 @@ type App struct {
 	stop          context.CancelFunc
 	once          sync.Once
 	wg            sync.WaitGroup
-	mu            sync.Mutex // serializes admissions, policy decisions and configuration changes
+	mu            sync.Mutex // serializes admissions and configuration changes
 	cfg           Config
-	epoch         uint64
-	guard         string
-	busy          map[string]string
+	busy          map[string]context.CancelFunc
+	disabling     map[string]bool
 	active        map[string]context.CancelFunc
 	plans         map[string]bool
 	opening       map[string]bool // outstanding bootstrap or aborted stream callbacks
@@ -135,7 +136,7 @@ func migrate(db *sql.DB) error {
 		if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 			return err
 		}
-		if v > 2 {
+		if v > 3 {
 			return errors.New("database requires newer plugin")
 		}
 		if v == 0 {
@@ -146,6 +147,11 @@ func migrate(db *sql.DB) error {
 		}
 		if v < 2 {
 			if _, err := tx.Exec(migration002); err != nil {
+				return err
+			}
+		}
+		if v < 3 {
+			if _, err := tx.Exec(migration003); err != nil {
 				return err
 			}
 		}
@@ -190,7 +196,7 @@ func Open(dir string, call func(string, any, any) error) (*App, error) {
 		return nil, e
 	}
 	db.SetMaxOpenConns(1)
-	a := &App{isolated: make(map[string]context.CancelFunc), db: db, lock: f, call: call, cfg: defaults(), opening: map[string]bool{}, busy: map[string]string{}, active: map[string]context.CancelFunc{}, plans: map[string]bool{}}
+	a := &App{disabling: map[string]bool{}, db: db, lock: f, call: call, cfg: defaults(), opening: map[string]bool{}, busy: map[string]context.CancelFunc{}, active: map[string]context.CancelFunc{}, plans: map[string]bool{}}
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	ok := false
 	defer func() {
@@ -207,15 +213,9 @@ func Open(dir string, call func(string, any, any) error) (*App, error) {
 	if !a.cfg.valid() {
 		return nil, errors.New("invalid saved configuration")
 	}
-	if e = optional(db, "SELECT data FROM settings WHERE key='guard'", &a.guard); e != nil {
-		return nil, e
-	}
 	a.bank, e = fingerprint.Open(dir)
 	if e != nil {
 		_ = logEvent(db, "updates", "", "load_failed", "reference_unavailable")
-	}
-	if e = a.observeBank(); e != nil {
-		return nil, e
 	}
 	if err := a.restoreProgress(); err != nil {
 		// A damaged historical result must not block new inspections.

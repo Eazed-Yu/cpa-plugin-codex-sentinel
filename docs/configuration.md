@@ -1,68 +1,70 @@
-# 配置与运行行为
+# 配置与运行行为 · 0.6.0
 
-设置与计划通过 CPAMC 修改，保存在私有 SQLite 中。保存设置立即生效；进行中的只读任务按原快照保留结果。并发、超时、启动选项和保留天数的变更不影响计票。参与调权的任务遇到策略或参考库变更仍标记 config_changed，不计票。除宿主插件开关和进程环境变量外，不必编辑 YAML。JSON 字段见 [管理协议](ui-api.md)。
+在 CPAMC 保存设置与计划，插件将它们存入私有 SQLite。任务启动时保存检测配置和参考库快照，最终结果入库时按当时的通知设置决定是否发送告警。除宿主插件开关和进程环境外，无需编辑 YAML。字段及请求格式见[管理 API](ui-api.md)。
 
 ## 检测
 
-| 字段 | 默认值 | 说明 |
+| 字段 | 新安装默认值 | 说明 |
 |---|---|---|
-| test.mode | adaptive | audio_only、fingerprint_only、adaptive、full |
-| test.model / test.audio_model | gpt-6.3-astra | 指纹与音频模型可不同。模型名称应与 CPA 实际可用名称一致。默认值仅为可编辑的起点。 |
-| test.audio_count | 1 | 1–10 次随机蜂鸣，明确不支持时停止重复。 |
-| test.rounds | 1 | 1–12 轮，每轮恰好 3 个挑战。多轮按轮独立评分；仅首位一致时才可能形成有效确认。 |
-| audio_models | [gpt-6.3-astra] | 期望具备音频能力的精确模型名。空列表表示没有音频基线；不在表内时不发音频请求。 |
-| aliases | {} | 请求模型名称到参考库 ID 的映射。例如私有别名映射到实际发布版本；不改写宿主请求。 |
-| period | 12 | 连续音频初筛正常后第 N 次做指纹复核；0 关闭。不是巡检间隔。可疑、降级、恢复或接管中账号会额外复核。 |
-| online | false | 每日检查官方参考库；可在「设置 → 高级设置」手动更新。离线顺序：可用缓存、用户文件对、内嵌。 |
+| `test.mode` | `adaptive` | 可选 `audio_only`、`fingerprint_only`、`adaptive`、`full`。问答仅限手动执行。 |
+| `test.model` / `test.audio_model` | `gpt-6.3-astra` | 指纹和音频可使用不同模型。名称须与 CPA 可用模型一致。 |
+| `test.audio_count` | 1 | 1–10 次随机蜂鸣，明确不支持音频时停止重复。 |
+| `test.rounds` | 1 | 1–12 轮，每轮 3 个数字挑战。全部轮次须完整且首位一致。 |
+| `audio_models` | `["gpt-6.3-astra"]` | 期望支持音频的精确模型名。空列表或目标不在表内时不发音频请求。 |
+| `aliases` | `{}` | 请求模型名到参考库 ID 的映射。仅用于比较，不改写请求。 |
+| `threshold` | 0.8 | 指纹首位相对概率下限，大于 0 且不超过 1。多轮取首位概率最低的一轮。 |
+| `min_samples` | 3 | 全部轮次合计最少有效样本数，范围 1–1000。调低仍须每轮 3 个有效样本，设为超过轮数的 3 倍会导致样本不足。 |
+| `period` | 12 | 智能模式按通过音频初筛的次数触发指纹复核，0 关闭周期复核。 |
+| `online` | `false` | 开启后每日检查参考库，也可手动更新。离线按缓存、用户文件对、内嵌库顺序加载。 |
 
-音频仅用于能力筛查。正确、偏差、未听到、不支持、白名单外、请求失败、无法判定分别对应 correct、partial、unheard、unsupported、not_expected、error、unknown。样本保留长短音答案或数字摘要，避免保存上游任意文本。实际返回模型只来自上游 response.completed；字段缺失留空，绝不使用请求名冒充返回值。
+`period` 独立于计划间隔和异常复检，按账号记录连续初筛通过次数。切换音频模型后从头计数。以默认值为例，同一账号、同一音频模型已有 11 次 `screened`，下一次智能检测音频通过时也会做指纹复核。完整无错误的指纹结果会重置计数。问答、取消和不完整的指纹采样不会推进计数。智能模式遇到音频不匹配、不支持或不在支持列表等情况时，无需等到周期就做指纹检测。
+
+## 如何阅读结果
+
+`state.accounts[].last_result` 显示最近一次巡检结论，初始为空。问答、取消、因预算不足未发出请求的跳过记录不会覆盖它。音频与指纹同时执行时，查看最终 `verdict` 判断是否触发告警或复检，`audio` 单独保留初筛信息。
+
+| 结论 | 含义 | 触发异常告警和计划复检 |
+|---|---|---|
+| `model_mismatch` | 归一化后同族模型不符 | 是 |
+| `family_mismatch` | 归一化后模型家族不符 | 是 |
+| `audio_mismatch` | 最终结论为音频听辨偏差或未听到 | 是 |
+| `audio_unsupported` | 单列能力提示，可能是上游明确不支持，或目标未列入 `audio_models` | 否 |
+| `screened` / `matched` | 音频初筛通过 / 指纹匹配 | 否 |
+| `version_drift` | 模型名相符但明确的日期版本不同 | 否 |
+| `inconclusive` / `unknown_model` / `routing_mismatch` / `error` | 证据不足、库外模型、路由核验失败或请求错误 | 否 |
+
+明确异常要求结果完整且无错误。`audio` 可能为 `correct`、`partial`、`unheard`、`unsupported`、`not_expected`、`error` 或 `unknown`。`actual` 仅记录上游报告的模型名，缺失时留空。相对概率仅适用于[参考库](fingerprint.md)内的候选集合。
 
 ## 运行控制
 
-| 字段 | 默认 | 含义 |
+| 字段 | 新安装默认值 | 说明 |
 |---|---|---|
-| concurrency | 4 | 手动和计划任务共享 1–32 个并发账号名额。同一账号内按顺序执行初筛和指纹采样。在检测页可直接修改并发上限，已有配置保留原值。 |
-| timeout | 120 | 每个模型请求的总超时秒数，1–900。指纹另有下述进度保护，先到的时限生效。 |
-| budget | 0 | 全部任务共享的 UTC 日模型调用上限；0 不限。开始前按账号预留基本请求数，初筛通过时释放剩余额度。其他账号暂占额度时排队等候，实际剩余不足时才跳过。每个账号每次检测最多额外补采 1 个数字不足的样本。仅实际发起的请求持久扣减。CPA 内部重试不单独可见。 |
-| isolation | off | off 关闭；manual 仅手动（含手动重试）；all 手动和计划。还须逐账号加入观察。旧 skip_disabled 仅为兼容，false 不授权。 |
-| skip_cooling | true | 跳过原生不可用、冷却账号。隔离检测始终跳过冷却。 |
-| on_start | false | 启动后执行一次已启用计划。未建立或未启用计划时不发请求。 |
-| retention | 90 | 保留 1–3650 天检测记录，每小时清除过期任务和样本。操作审计、所有权与当前健康不随历史清理而删除。 |
+| `concurrency` | 4 | 手动和计划任务共享 1–32 个并发账号名额，单个账号内按顺序检测。 |
+| `timeout` | 120 | 每个模型请求的总超时秒数，1–900。指纹另有进度限制，先到的时限生效。 |
+| `budget` | 0 | 全部任务共享 UTC 日模型调用上限，0 不限。先预留基本请求数，按实际发起的请求扣减，CPA 内部重试另计。 |
+| `skip_cooling` | `false` | 可选跳过 CPA 标记为不可用或仍在冷却的账号。升级保留已有设置。停用账号始终跳过。 |
+| `on_start` | `false` | 启动后额外执行一次已启用计划。 |
+| `retention` | 90 | 检测记录保留 1–3650 天。每小时清理过期记录和样本，操作和通知审计单独保留。 |
 
-**指纹进度保护**：指纹请求设置 `max_output_tokens=2048`，Astra 使用 low 推理强度。自请求开始 30 秒内须出现首个有效数字，之后连续 15 秒未刷新有效数字个数的最高值即停止（`fingerprint_stalled`）。心跳、推理事件和无关文本不能续期。首次达到目标后最多再等 30 秒接收完成事件。仍未结束时保留已收集的目标长度数字，继续解析和排序，并以 `stream_error=fingerprint_overrun` 标记上游终止异常。指纹正文上限为 16 KiB，整个事件流上限为 4 MiB。
+其他账号暂占预算时排队等待，实际剩余额度不足时跳过。初筛通过后释放未用的预留额度。每个账号每次检测最多额外补采 1 个数字不足的样本，须有剩余预算。手动问答每个账号只需 1 次调用。
 
-接收中显示实际解析个数，可能超过目标；正常完成或达到目标后仅缺少终止事件时，评分都只取目标长度内的数字。中断保留末次事件、收包进度和数字计数，手动取消不保存回答正文。未完成、未通过路由核对的样本不评分，不计票。
+指纹请求设置 `max_output_tokens=2048`，`gpt-6.3-astra` 使用 low 推理强度。自请求开始 30 秒内须出现首个有效数字，之后连续 15 秒未刷新有效数字个数的最高值即停止（`fingerprint_stalled`）。心跳、推理事件和无关文本不能续期。首次达到目标后最多再等 30 秒接收完成事件。仅缺少终止事件时可保留目标长度的数字，继续解析和排序，并以 `stream_error=fingerprint_overrun` 标记。指纹正文上限 16 KiB，整个事件流上限 4 MiB。进度显示的个数可能超过目标，评分只取目标长度内的数字。路由核验失败的回答不评分。
 
-**隔离检测**：仅限已停用、文件和运行时身份一致、具有未过期且账号声明匹配的 Codex OAuth 访问令牌。通过宿主 HTTP 通道请求固定的 Codex Responses 上游，使用全局代理策略，不复用业务路由、模型改写或原生重试。自定义文件代理、上游地址或请求头不支持，直接拒绝。不会主动刷新或保存令牌。429 按 Retry-After 退避，缺省一小时。共享正常并发、超时和日预算；智能模式在音频初筛后也进行指纹复核。结果单独标记，不参与健康、调权、恢复或批量保护。
+## 计划
 
-停用账号默认养号。每次观察授权绑定文件身份和修改时间，重写文件（含宿主刷新）后失效；转为养号会取消该账号的检测，旧任务不能跨观察期重试。已发送的请求无法撤回。开启通知后，隔离计划发现明确异常发送 isolated_anomaly；同一账号同一计划连续 3 次指纹匹配发送 isolated_recovered，仅供人工判断，不自动开启。手动检查和手动重试不累计。养号只控制 Sentinel，不干预宿主 OAuth 刷新或外部工具。
+- 每个计划有独立的 `test`，只检测启用账号。`include` 为空时选全，`exclude` 优先排除，`subscription` 非空时精确匹配。开启 `check_new_accounts` 后，保存时记录当前符合范围的账号，计划启用期间发现符合条件的新账号就检查一次。
+- 正常间隔 `interval` 默认 120 分钟。指定 `daily`（`HH:MM`）时按 `zone` 的 IANA 时区替代正常间隔。新建计划时面板使用本地时区。只有本轮计划中出现明确异常的账号改按 `retest` 复检，默认 60 分钟，复检不受 `daily` 限制。独立的手动检测和任务重试不改写计划时间。
+- `jitter` 默认 10%，在到期时间后随机延后等待间隔的 0–10%。`missed=skip` 跳过迟到超过 60 秒的执行，`once` 补一轮。`next`、`last_success` 由后台维护。运行中的计划需先取消或等其结束再编辑。重启时未完成任务会标记为 `interrupted`。
+- 保存计划时不传 `scope`。原「仅停用账号」计划升级后 `plans[].retired=true`，锁定停用，无法编辑、启用或立即执行。只能删除后重建为检查启用账号的新计划。详见[升级说明](deployment.md)。
 
-**计划**：name 为计划名，enabled 为开关。`check_new_accounts` 开启后，保存计划时先记录当前符合范围的账号，之后发现新账号且符合 scope、include/exclude、subscription 和隔离条件时立即执行一次该计划。scope 为 enabled（缺省，仅启用）、disabled（仅停用且观察中）或 all（两者），计划内停用账号还需全局 isolation=all。include/exclude 为账号稳定 ID 列表，包含为空选全，排除优先；subscription 精确过滤，空值不限。每个计划有独立的 test。interval 正常间隔默认 120 分钟；retest 对 suspect、degraded、recovering 默认 60 分钟。daily 指定 HH:MM 时替代正常间隔，zone 为 IANA 时区，默认 UTC。jitter 默认 10%，在到期时间后随机延后 0–10% 的等待间隔，不提前触发。missed=skip 跳过迟到超过 60 秒的执行；once 补一轮，不追赶全部积压。next、last_success 由后台维护。立即执行即使在未启用计划上也会记入计划策略。运行中先取消再编辑。已有运行计划或重复账号不会并行启动。重启后中断任务保留为 interrupted；从持久计划恢复，避免无条件重发。
+## 通知与手动停用
 
-## 策略与保护
+`action` 仅支持 `record`（默认只记录）和 `alert`（记录并通知）。旧 `auto` 升级为 `alert`。`webhook`、`bark`、`telegram` 分别开启通道，默认均关闭。`cooldown` 默认 60 分钟，按账号、事件、通道在成功后计时。手动检测、重试和计划检测均按最终结论告警，无需连续多次确认。详见[通知](notifications.md)。
 
-| 字段 | 默认 | 含义 |
-|---|---|---|
-| action | record | record 只记录；alert 记录并通知；auto 允许降权和恢复。 |
-| policy_model | gpt-6.3-astra | 只有此目标模型的有效证据可投票。检查其他模型只保留结果。 |
-| priority | -100 | 异常目标；当前值已等于或低于目标时不写。与 plugins.configs 下的加载顺序 priority 无关。 |
-| threshold / min_samples | 0.8 / 3 | 参考库首位最低相对概率、最少有效回答数。全部计划轮次须各有三个有效样本，缺失轮次只保留诊断结果。 |
-| bad_count / good_count | 2 / 2 | 连续独立任务异常确认次数和恢复次数。 |
-| gap | 5 | 两次确认的最小时间间隔（分钟）。 |
-| allow_audio / allow_version | false / false | 分别允许独立音频证据、明确日期版本漂移用于策略。默认独立音频通过也不会自动恢复。 |
-| allow_manual | false | 开启后手动检测仍须逐次勾选参与；重试仅记录。 |
-| max_percent | 50 | 最多自动降权百分比，向下取整；单账号默认不会被降权。 |
-| exclude | [] | 这些账号不做自动写入。与计划排除不同，不阻止检测。 |
-| paused | false | 暂停自动写入，不暂停计划、只读检测或人工恢复。 |
-| webhook / bark / telegram | false | 逐通道启用。测试消息不影响正常去重。 |
-| cooldown | 60 | 同账号、事件、通道成功发送后的冷却分钟。失败持久重试。 |
+只有管理员主动通过 `disable` 才会请求 CPA 停用凭证。检测和通知不会自动改写认证文件。已确认停用后取消该账号的在途检测，已送出的请求无法撤回。重新启用须在 CPA 内操作。升级前请人工核对并恢复旧版调整过的优先级。
 
-账号状态 unknown / healthy / suspect / degraded / recovering，与最后结果和最后有效结论分别保存。模型级 screened（仅音频通过）、matched（指纹匹配）、version_drift、family_mismatch、model_mismatch、audio_unsupported、audio_mismatch、inconclusive、unknown_model、routing_mismatch、error 都是**检测结论**，不是路由指令。跨族与同族区分依据模型名归一化，含歧义的别名需由用户映射。日期请求得到未注明日期的预测不能证明版本。无效检测不会推进或清空异常/恢复确认计数。
+## 进程环境
 
-路由状态 unmanaged / demoted / recovery_pending / restored / manual_override / conflict 独立维护。写前记录原值、原字段是否存在、文件身份摘要和目标值；写入只提交 name 与 priority。人工覆盖后不再自动改回，释放接管不会恢复原值。「恢复全部」同时开启 paused；处理完冲突后需手动解除暂停。待核对意图每五分钟和重启时复查，不自动重放。**同批至少 2 个异常且占可投票账号的一半及以上**，或库摘要发生变化，进入保护暂停；核对证据后方可从概览确认。保护与 paused 是两个独立开关。
-
-## 仅进程环境可配置的部署信息
-
-- CODEX_SENTINEL_DIR：数据目录，缺省为 CPA 工作目录下 .codex-sentinel。只允许该服务用户访问。
-- CODEX_SENTINEL_MANAGEMENT_URL：仅本机回环 IP 的 CPA 地址，如 http://127.0.0.1:8317，不含 /v8/management；CODEX_SENTINEL_MANAGEMENT_KEY：相应的明文管理密钥。仅自动调整与恢复需要。不跟随重定向，不保存于数据库或页面配置。
-- CODEX_SENTINEL_WEBHOOK：完整 URL；CODEX_SENTINEL_BARK：完整推送地址或设备密钥；CODEX_SENTINEL_TELEGRAM_TOKEN 和 CODEX_SENTINEL_TELEGRAM_CHAT：机器人及目标会话。详见 [告警](notifications.md)。不要把这些值写到仓库或检测配置。修改环境变量须重启 CPA。
+- `CODEX_SENTINEL_DIR` 指定数据目录，缺省为 CPA 工作目录下的 `.codex-sentinel`。仅允许服务用户访问。
+- 手动停用要求 `state.can_patch=true`。设置 `CODEX_SENTINEL_MANAGEMENT_URL` 为 CPA 回环 IP 地址，例如 `http://127.0.0.1:8317`，不含管理 API 后缀。`CODEX_SENTINEL_MANAGEMENT_KEY` 使用对应的明文管理密钥。配置存在不保证鉴权成功，插件不跟随重定向。
+- `CODEX_SENTINEL_WEBHOOK`、`CODEX_SENTINEL_BARK`、`CODEX_SENTINEL_TELEGRAM_TOKEN` 和 `CODEX_SENTINEL_TELEGRAM_CHAT` 按通道配置。修改环境变量须重启 CPA。密钥请用私有环境文件注入，不要写入仓库或检测配置。

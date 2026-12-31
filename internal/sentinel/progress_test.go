@@ -7,19 +7,6 @@ import (
 	"testing"
 )
 
-func TestRuntimeTuningPreservesPolicySnapshot(t *testing.T) {
-	before := defaults()
-	after := before
-	after.Concurrency, after.Timeout, after.OnStart = 10, 180, true
-	if policyChanged(before, after) {
-		t.Fatal("runtime-only edit invalidated evidence")
-	}
-	after.Threshold = .9
-	if !policyChanged(before, after) {
-		t.Fatal("ignored policy change with simultaneous tuning")
-	}
-}
-
 func TestParallelProgressIsolation(t *testing.T) {
 	var b progressBook
 	targets := []target{{Account: Account{ID: "alpha"}}, {Account: Account{ID: "beta"}}}

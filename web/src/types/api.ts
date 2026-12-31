@@ -3,15 +3,12 @@ export type Lang = "zh-CN" | "en"
 export type ThemeMode = "auto" | "light" | "dark"
 export type ResolvedTheme = "light" | "white" | "dark"
 export type TestMode = "adaptive" | "full" | "audio_only" | "fingerprint_only" | "question"
-export type ActionMode = "record" | "alert" | "auto"
-export type IsolationMode = "off" | "manual" | "all"
-export type PlanScope = "enabled" | "disabled" | "all"
+export type ActionMode = "record" | "alert"
 export type MissedPolicy = "skip" | "once"
 export type NotifyChannel = "webhook" | "bark" | "telegram"
 export type FeedKind = "audit" | "updates" | "notifications"
 export type BadgeTone = "neutral" | "success" | "warning" | "danger" | "info" | "violet"
 export type PresetKey = "smart" | "quick" | "full" | "custom"
-export type SensitivityKey = "careful" | "balanced" | "eager" | "custom"
 
 export interface Question {
   name: string
@@ -36,27 +33,14 @@ export interface Config {
   budget: number
   timeout: number
   period: number
-  isolation: IsolationMode
-  skip_disabled: boolean
   skip_cooling: boolean
   on_start: boolean
   retention: number
   action: ActionMode
-  paused: boolean
-  priority: number
   threshold: number
   min_samples: number
-  bad_count: number
-  good_count: number
-  gap: number
-  allow_audio: boolean
-  allow_version: boolean
-  allow_manual: boolean
-  max_percent: number
-  exclude: string[]
   audio_models: string[]
   aliases: Record<string, string>
-  policy_model: string
   webhook: boolean
   bark: boolean
   telegram: boolean
@@ -68,29 +52,9 @@ export interface Account {
   id: string
   name: string
   subscription: string
-  priority: number
-  priority_present?: boolean
   disabled: boolean
-  observing: boolean
-  isolation_key: string
-  isolated_result: string
   cooling: boolean
-  health: string
-  route: string
   last_result: string
-  last_valid: string | number
-  first_bad: number
-  recovered: number
-  changed: number
-  bad: number
-  good: number
-  original: number | null
-  last_vote?: number
-  policy?: string
-  failures?: number
-  streak?: number
-  intent?: string
-  last_job?: string
 }
 
 export interface Plan {
@@ -98,7 +62,7 @@ export interface Plan {
   name: string
   enabled: boolean
   check_new_accounts: boolean
-  scope: PlanScope
+  retired?: boolean
   test: TestConfig
   include: string[]
   exclude: string[]
@@ -148,7 +112,6 @@ export interface Sample {
 export interface AccountProgress {
   preset?: string
   account: string
-  isolated?: boolean
   name?: string
   stage: string
   mode?: string
@@ -196,7 +159,6 @@ export interface Result {
   id: string
   job: string
   source: string
-  isolated?: boolean
   account: string
   name: string
   time: number
@@ -207,7 +169,6 @@ export interface Result {
   verdict: string
   reason: string
   error: string
-  health: string
   version: string
   valid: number
   top: string
@@ -217,8 +178,6 @@ export interface Result {
   ttfb: number
   elapsed: number
   threshold: number
-  priority_before: number
-  priority_after: number
   screened: boolean
   partial: boolean
   planned_rounds: number
@@ -248,10 +207,14 @@ export interface StateResponse {
   updates: AuditItem[] | null
   audit: AuditItem[] | null
   notifications: AuditItem[] | null
-  guard: string
   can_patch: boolean
   requests_today: number
   updating: boolean
+}
+
+export interface DisableResponse {
+  disabled: string[]
+  failed: string[]
 }
 
 export interface JobsResponse {

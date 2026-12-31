@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 
@@ -210,7 +209,7 @@ func (a *App) streamChunks(h streamHandle, reads <-chan struct{}) <-chan streamC
 		defer close(chunks)
 		for range reads {
 			var c streamChunk
-			c.err = a.call(h.method("stream_read"), map[string]string{"stream_id": h.ID}, &c)
+			c.err = a.call("host.model.stream_read", map[string]string{"stream_id": h.ID}, &c)
 			chunks <- c
 		}
 	})
@@ -245,7 +244,6 @@ func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start t
 	}()
 
 	var p responseStream
-	var audioError []byte
 	var nextUpdate int64
 	var highWater int
 	timer := time.NewTimer(time.Until(start.Add(firstNumberTimeout)))
@@ -285,21 +283,6 @@ func (a *App) readStream(ctx context.Context, h streamHandle, s *Sample, start t
 		}
 		if c.Error != "" {
 			return p.failure(s, classify(errors.New(c.Error)))
-		}
-		// Raw HTTP errors are not SSE. Only recognize explicit unsupported
-		// audio; never store arbitrary error bodies or treat them as answers.
-		if h.isolated && h.Status >= 400 {
-			if len(audioError)+len(c.Payload) > 16<<10 {
-				return "", "http_" + strconv.Itoa(h.Status)
-			}
-			audioError = append(audioError, c.Payload...)
-			if !c.Done {
-				continue
-			}
-			if classify(errors.New(string(audioError))) == "unsupported" {
-				return "", "unsupported"
-			}
-			return "", "http_" + strconv.Itoa(h.Status)
 		}
 		if len(c.Payload) > 0 {
 			s.ProgressMS = time.Since(start).Milliseconds()

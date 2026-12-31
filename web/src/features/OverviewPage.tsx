@@ -4,17 +4,21 @@ import {
   ActivityIcon,
   AlertCircleIcon,
   ArrowUpRightIcon,
-  CheckCircle2Icon,
   ChevronRightIcon,
   HistoryIcon,
   InfinityIcon,
   PlayIcon,
-  RotateCcwIcon,
+  BanIcon,
   ScrollTextIcon,
   UsersIcon,
 } from "lucide-react"
 
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -31,7 +35,10 @@ import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { AccountTable } from "@/components/sentinel/AccountTable"
 import { CollapsibleCard } from "@/components/sentinel/CollapsibleCard"
-import { GuardBanner } from "@/components/sentinel/GuardBanner"
+import {
+  AccountName,
+  DisableButton,
+} from "@/components/sentinel/AccountActions"
 import { JobsPanel } from "@/components/sentinel/JobsPanel"
 import {
   ConfidenceBar,
@@ -43,37 +50,21 @@ import {
   attentionRank,
   fmtShortTime,
   fmtTime,
-  isAccountOwned,
   isFlagged,
+  isMismatch,
   num,
 } from "@/lib/format"
 import { eventLabel, fmtMsg, labelOf, toneOf } from "@/lib/i18n"
 import type { BadgeTone, FeedKind } from "@/types/api"
 
-type OverviewAccountFilter = "all" | "flagged" | "demoted" | "healthy"
+type OverviewAccountFilter = "all" | "flagged" | "unsupported" | "enabled"
 
 const FEED_ORDER: FeedKind[] = ["updates", "audit", "notifications"]
 
 function eventTone(event: string): BadgeTone {
-  if (
-    event.includes("failed") ||
-    event.includes("error") ||
-    event === "conflict"
-  ) {
-    return "danger"
-  }
-  if (
-    event === "demoted" ||
-    event === "demote_pending" ||
-    event === "ratio_limit" ||
-    event === "plan_skipped" ||
-    event === "guard"
-  ) {
-    return "warning"
-  }
-  if (event === "restored" || event === "reconciled" || event === "updated") {
-    return "success"
-  }
+  if (event.includes("failed") || event.includes("error")) return "danger"
+  if (event === "disabled" || event === "plan_skipped") return "warning"
+  if (event === "updated") return "success"
   return "info"
 }
 
@@ -101,11 +92,12 @@ export function OverviewPage() {
     openManualWith,
     openSettingsSection,
     setConnDialogOpen,
-    restoreAll,
+    disableAccounts,
   } = useSentinel()
 
   const [accountFilter, setAccountFilter] =
     React.useState<OverviewAccountFilter>("all")
+  const [selected, setSelected] = React.useState<Set<string>>(() => new Set())
   const [accountsOpen, setAccountsOpen] = React.useState(true)
   const [feed, setFeed] = React.useState<FeedKind>("updates")
 
@@ -117,33 +109,24 @@ export function OverviewPage() {
 
   const total = accounts.length
   const flaggedCount = accounts.filter(isFlagged).length
-  const degradedCount = accounts.filter((a) => a.health === "degraded").length
-  const suspectCount = accounts.filter((a) => a.health === "suspect").length
-  const conflictCount = accounts.filter((a) => a.route === "conflict").length
-  const knownCount = accounts.filter((a) => a.health && a.health !== "unknown").length
-  const healthyCount = accounts.filter((a) => a.health === "healthy").length
-  const demotedCount = accounts.filter((a) =>
-    ["demoted", "recovery_pending"].includes(a.route)
+  const enabled = accounts.filter((a) => !a.disabled)
+  const unsupportedCount = enabled.filter(
+    (a) => a.last_result === "audio_unsupported"
   ).length
-  const unknownCount = Math.max(0, total - healthyCount - flaggedCount)
-  const activePlans = plans.filter((p) => p.enabled).length
-  const hasOwned = accounts.some(isAccountOwned)
+  const knownCount = enabled.filter((a) => a.last_result).length
+  const activePlans = plans.filter((p) => p.enabled && !p.retired).length
 
-  const [heroTone, heroTitle] = !total
-    ? (["neutral", msg.overview.noAccounts] as const)
+  const heroTitle = !total
+    ? msg.overview.noAccounts
     : flaggedCount
-      ? (["danger", fmtMsg(msg.overview.needAttention, { count: flaggedCount })] as const)
-      : !knownCount
-        ? (["neutral", msg.overview.notChecked] as const)
-        : knownCount < total
-          ? (["success", msg.overview.checkedFine] as const)
-          : (["success", msg.overview.allFine] as const)
+      ? fmtMsg(msg.overview.needAttention, { count: flaggedCount })
+      : !enabled.length
+        ? msg.overview.noEnabled
+        : !knownCount
+          ? msg.overview.notChecked
+          : msg.overview.noMismatch
 
-  const HeroIcon = flaggedCount
-    ? AlertCircleIcon
-    : knownCount
-      ? CheckCircle2Icon
-      : ActivityIcon
+  const HeroIcon = flaggedCount ? AlertCircleIcon : ActivityIcon
 
   const sortedAccounts = React.useMemo(
     () =>
@@ -157,14 +140,12 @@ export function OverviewPage() {
 
   const filteredAccounts = React.useMemo(() => {
     if (accountFilter === "flagged") return sortedAccounts.filter(isFlagged)
-    if (accountFilter === "demoted") {
-      return sortedAccounts.filter((a) =>
-        ["demoted", "recovery_pending"].includes(a.route)
+    if (accountFilter === "unsupported")
+      return sortedAccounts.filter(
+        (a) => !a.disabled && a.last_result === "audio_unsupported"
       )
-    }
-    if (accountFilter === "healthy") {
-      return sortedAccounts.filter((a) => a.health === "healthy")
-    }
+    if (accountFilter === "enabled")
+      return sortedAccounts.filter((a) => !a.disabled)
     return sortedAccounts
   }, [accountFilter, sortedAccounts])
 
@@ -180,12 +161,32 @@ export function OverviewPage() {
       ? Math.min(100, Math.round((requestsToday / config.budget) * 100))
       : 0
 
-  const healthyPct = total > 0 ? (healthyCount / total) * 100 : 0
-  const flaggedPct = total > 0 ? (flaggedCount / total) * 100 : 0
-  const unknownPct = total > 0 ? (unknownCount / total) * 100 : 0
+  const selectedIds = new Set(
+    filteredAccounts
+      .filter((a) => !a.disabled && selected.has(a.id))
+      .map((a) => a.id)
+  )
+  const metrics = [
+    {
+      filter: "flagged",
+      label: msg.overview.filterFlagged,
+      count: flaggedCount,
+    },
+    {
+      filter: "unsupported",
+      label: msg.labels.verdict.audio_unsupported,
+      count: unsupportedCount,
+    },
+    {
+      filter: "enabled",
+      label: msg.labels.flags.enabled,
+      count: enabled.length,
+    },
+  ] as const
 
-  const showAccounts = (filter: "healthy" | "demoted") => {
+  const showAccounts = (filter: OverviewAccountFilter) => {
     setAccountsOpen(true)
+    setSelected(new Set())
     setAccountFilter(filter)
     requestAnimationFrame(() => {
       document
@@ -196,19 +197,15 @@ export function OverviewPage() {
 
   return (
     <div className="flex flex-col gap-3.5">
-      <GuardBanner />
-
       {/* Compact visual status header */}
       <Card className="py-3.5">
         <CardContent className="flex flex-wrap items-center gap-3.5">
           <div
             className={cn(
               "grid size-10 shrink-0 place-items-center rounded-full border",
-              heroTone === "success"
-                ? "border-success-border bg-success-soft text-success-foreground"
-                : heroTone === "danger"
-                  ? "border-danger-border bg-danger-soft text-danger-foreground"
-                  : "border-border bg-surface-subtle text-muted-foreground"
+              flaggedCount > 0
+                ? "border-danger-border bg-danger-soft text-danger-foreground"
+                : "border-border bg-surface-subtle text-muted-foreground"
             )}
           >
             <HeroIcon className="size-5" />
@@ -220,17 +217,8 @@ export function OverviewPage() {
             </h1>
             <div className="flex flex-wrap items-center gap-1.5">
               <ToneBadge
-                text={
-                  labelOf(lang, "action", config.action) +
-                  (config.action === "auto" && config.paused
-                    ? ` · ${msg.overview.pausedTag}`
-                    : "")
-                }
-                tone={
-                  config.action === "auto" && config.paused
-                    ? "warning"
-                    : toneOf("action", config.action)
-                }
+                text={labelOf(lang, "action", config.action)}
+                tone={toneOf("action", config.action)}
                 dot
                 help={msg.settings.actionModes[config.action].desc}
                 actionHint={msg.app.actions.clickToSettings}
@@ -271,197 +259,57 @@ export function OverviewPage() {
 
       {/* 4 Interactive Visual KPI Cards */}
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {/* Healthy + segmented distribution bar */}
-        <ActionHoverCard
-          side="bottom"
-          actionLabel={msg.app.actions.filterHealthy}
-          onAction={() => showAccounts("healthy")}
-          trigger={
-            <button
-              type="button"
-              className="text-left focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <Card
-                size="sm"
-                className={cn(
-                  "h-full py-3 transition-colors hover:border-input",
-                  accountFilter === "healthy" && "border-info-border"
-                )}
+        {metrics.map(({ filter, label, count }) => (
+          <ActionHoverCard
+            key={filter}
+            side="bottom"
+            actionLabel={label}
+            onAction={() => showAccounts(filter)}
+            trigger={
+              <button
+                type="button"
+                className="text-left focus-visible:outline-2 focus-visible:outline-ring"
               >
-                <CardContent className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">
-                      {msg.overview.metrics.healthy}
-                    </span>
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      {total > 0 ? `${Math.round(healthyPct)}%` : "—"}
-                      <ArrowUpRightIcon className="ml-1 inline size-3.5" />
-                    </span>
-                  </div>
-                  <div className="font-mono text-xl leading-none font-bold">
-                    {healthyCount}
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {" "}
-                      / {total}
-                    </span>
-                  </div>
-                  <div
-                    className="flex h-1.5 w-full overflow-hidden rounded-full bg-surface-raised"
-                    aria-hidden="true"
-                  >
-                    {healthyPct > 0 && (
-                      <div
-                        className="h-full bg-viz-success transition-all"
-                        style={{ width: `${healthyPct}%` }}
-                      />
-                    )}
-                    {flaggedPct > 0 && (
-                      <div
-                        className="h-full bg-viz-failure transition-all"
-                        style={{ width: `${flaggedPct}%` }}
-                      />
-                    )}
-                    {unknownPct > 0 && (
-                      <div
-                        className="h-full bg-muted-foreground/25 transition-all"
-                        style={{ width: `${unknownPct}%` }}
-                      />
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            </button>
-          }
-        />
-
-        {/* Needs attention — hover breakdown + click to Manual filtered */}
-        <ActionHoverCard
-          side="bottom"
-          actionLabel={msg.app.actions.clickToFilterFlagged}
-          onAction={() => openManualWith("flagged")}
-          trigger={
-            <button
-              type="button"
-              className="text-left focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <Card
-                size="sm"
-                className={cn(
-                  "h-full py-3 transition-colors hover:border-input",
-                  flaggedCount > 0 && "border-danger-border"
-                )}
-              >
-                <CardContent className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">
-                      {msg.overview.metrics.flagged}
-                    </span>
-                    <ArrowUpRightIcon className="size-3.5 text-muted-foreground" />
-                  </div>
-                  <div
-                    className={cn(
-                      "font-mono text-xl leading-none font-bold",
-                      flaggedCount > 0 && "text-danger-foreground"
-                    )}
-                  >
-                    {flaggedCount}
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {degradedCount > 0 && (
-                      <Badge
-                        variant="danger"
-                        className="h-4 px-1.5 text-[10px]"
-                      >
-                        {msg.labels.health.degraded} {degradedCount}
-                      </Badge>
-                    )}
-                    {suspectCount > 0 && (
-                      <Badge
-                        variant="warning"
-                        className="h-4 px-1.5 text-[10px]"
-                      >
-                        {msg.labels.health.suspect} {suspectCount}
-                      </Badge>
-                    )}
-                    {conflictCount > 0 && (
-                      <Badge
-                        variant="danger"
-                        className="h-4 px-1.5 text-[10px]"
-                      >
-                        {msg.labels.route.conflict} {conflictCount}
-                      </Badge>
-                    )}
-                    {flaggedCount === 0 && (
-                      <span className="text-[11px] text-muted-foreground">
-                        —
+                <Card
+                  size="sm"
+                  className={cn(
+                    "h-full py-3 transition-colors hover:border-input",
+                    filter === "flagged" && count > 0 && "border-danger-border"
+                  )}
+                >
+                  <CardContent className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      {label}
+                      <ArrowUpRightIcon className="size-3.5" />
+                    </div>
+                    <div
+                      className={cn(
+                        "font-mono text-xl leading-none font-bold",
+                        filter === "flagged" &&
+                          count > 0 &&
+                          "text-danger-foreground"
+                      )}
+                    >
+                      {count}
+                      <span className="text-xs text-muted-foreground">
+                        {" "}
+                        / {filter === "enabled" ? total : enabled.length}
                       </span>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            </button>
-          }
-        >
-          <div className="font-semibold">{msg.overview.metrics.flagged}</div>
-          <p className="font-mono text-[11.5px] text-muted-foreground">
-            {fmtMsg(msg.overview.metrics.degradedBreakdown, {
-              degraded: degradedCount,
-              suspect: suspectCount,
-              conflict: conflictCount,
-            })}
-          </p>
-        </ActionHoverCard>
-
-        {/* Demoted — hover explanation + click to filter Accounts card */}
-        <ActionHoverCard
-          side="bottom"
-          actionLabel={msg.app.actions.filterDemoted}
-          onAction={() => showAccounts("demoted")}
-          trigger={
-            <button
-              type="button"
-              className="text-left focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <Card
-                size="sm"
-                className={cn(
-                  "h-full py-3 transition-colors hover:border-input",
-                  accountFilter === "demoted" && "border-info-border"
-                )}
-              >
-                <CardContent className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">
-                      {msg.overview.metrics.demoted}
-                    </span>
-                    <ArrowUpRightIcon className="size-3.5 text-muted-foreground" />
-                  </div>
-                  <div
-                    className={cn(
-                      "font-mono text-xl leading-none font-bold",
-                      demotedCount > 0 && "text-warning-foreground"
-                    )}
-                  >
-                    {demotedCount}
-                  </div>
-                  <span className="text-[11px] text-muted-foreground">
-                    {config.action === "auto"
-                      ? config.paused
-                        ? msg.overview.pausedTag
-                        : labelOf(lang, "action", "auto")
-                      : labelOf(lang, "action", config.action)}
-                  </span>
-                </CardContent>
-              </Card>
-            </button>
-          }
-        >
-          <p className="text-muted-foreground">{msg.tips.route.demoted}</p>
-          <p className="text-muted-foreground">
-            {msg.tips.priorityHigherFirst}
-          </p>
-        </ActionHoverCard>
-
+                    </div>
+                  </CardContent>
+                </Card>
+              </button>
+            }
+          >
+            <p>
+              {filter === "unsupported"
+                ? msg.tips.verdict.audio_unsupported
+                : filter === "flagged"
+                  ? msg.overview.flaggedHint
+                  : msg.schedule.enabledOnly}
+            </p>
+          </ActionHoverCard>
+        ))}
         {/* Calls today — progress bar + click to Budget settings */}
         <ActionHoverCard
           side="bottom"
@@ -541,9 +389,9 @@ export function OverviewPage() {
                 {msg.overview.filterFlagged} {flaggedCount}
               </Badge>
             )}
-            {demotedCount > 0 && (
-              <Badge variant="warning" className="font-mono">
-                {msg.overview.filterDemoted} {demotedCount}
+            {unsupportedCount > 0 && (
+              <Badge variant="warning">
+                {msg.labels.verdict.audio_unsupported} {unsupportedCount}
               </Badge>
             )}
           </>
@@ -554,17 +402,16 @@ export function OverviewPage() {
               type="single"
               variant="outline"
               size="sm"
+              className="flex-wrap"
               value={accountFilter}
               onValueChange={(v) => {
                 if (
                   v === "all" ||
                   v === "flagged" ||
-                  v === "demoted" ||
-                  v === "healthy"
-                ) {
-                  setAccountsOpen(true)
-                  setAccountFilter(v)
-                }
+                  v === "unsupported" ||
+                  v === "enabled"
+                )
+                  showAccounts(v)
               }}
               aria-label={msg.overview.accountsTitle}
             >
@@ -574,33 +421,79 @@ export function OverviewPage() {
               <ToggleGroupItem value="flagged">
                 {msg.overview.filterFlagged}
               </ToggleGroupItem>
-              <ToggleGroupItem value="demoted">
-                {msg.overview.filterDemoted}
+              <ToggleGroupItem value="unsupported">
+                {msg.labels.verdict.audio_unsupported}
               </ToggleGroupItem>
-              <ToggleGroupItem value="healthy">
-                {msg.overview.filterHealthy}
+              <ToggleGroupItem value="enabled">
+                {msg.labels.flags.enabled}
               </ToggleGroupItem>
             </ToggleGroup>
 
-            {hasOwned && (
+            {flaggedCount > 0 && (
               <Button
-                size="sm"
                 variant="outline"
-                disabled={!canPatch || Boolean(busy["restore-all"])}
-                onClick={() => void restoreAll()}
+                size="sm"
+                onClick={() => openManualWith("flagged")}
               >
-                {busy["restore-all"] ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <RotateCcwIcon data-icon="inline-start" />
-                )}
-                {msg.overview.restoreAll}
+                <PlayIcon data-icon="inline-start" />
+                {msg.overview.recheck}
               </Button>
             )}
           </>
         }
       >
+        <div className="flex flex-wrap items-center gap-2 px-4 py-2">
+          <span className="mr-auto min-w-0 text-xs wrap-anywhere text-muted-foreground">
+            {canPatch ? msg.overview.disableHint : msg.tips.envRequired}
+          </span>
+          {canPatch && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!filteredAccounts.some(isFlagged)}
+                onClick={() =>
+                  setSelected(
+                    new Set(filteredAccounts.filter(isFlagged).map((a) => a.id))
+                  )
+                }
+              >
+                {msg.overview.selectFlagged}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!selectedIds.size}
+                onClick={() => setSelected(new Set())}
+              >
+                {msg.app.actions.clear}
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={!selectedIds.size || Boolean(busy.disable)}
+                onClick={() => void disableAccounts([...selectedIds])}
+              >
+                {busy.disable ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <BanIcon data-icon="inline-start" />
+                )}
+                {fmtMsg(msg.overview.disableSelected, {
+                  count: selectedIds.size,
+                })}
+              </Button>
+            </>
+          )}
+        </div>
         <AccountTable
+          selectedIds={selectedIds}
+          onToggleSelect={(id, checked) => {
+            const next = new Set(selectedIds)
+            if (checked) next.add(id)
+            else next.delete(id)
+            setSelected(next)
+          }}
           mode="overview"
           accounts={filteredAccounts}
           totalAccounts={accounts.length}
@@ -619,11 +512,7 @@ export function OverviewPage() {
           ) : null
         }
         action={
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => openHistoryWith({})}
-          >
+          <Button size="sm" variant="ghost" onClick={() => openHistoryWith({})}>
             {msg.app.actions.viewAll}
           </Button>
         }
@@ -662,33 +551,39 @@ export function OverviewPage() {
             {overview.rows.map((r) => (
               <div
                 key={r.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => openDetail(r.id)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault()
-                    openDetail(r.id)
-                  }
-                }}
-                className="grid cursor-pointer grid-cols-[78px_auto_minmax(0,1fr)_auto_16px] items-center gap-2.5 rounded-md px-1.5 py-2 text-xs transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 rounded-md px-1.5 py-2 text-xs hover:bg-muted sm:grid-cols-[78px_auto_minmax(0,1fr)_auto_auto]"
               >
-                <span className="font-mono text-muted-foreground">
+                <span className="col-span-full font-mono text-muted-foreground sm:col-span-1">
                   {fmtShortTime(lang, r.time)}
                 </span>
                 <ResultBadge result={r} onClick={() => openDetail(r.id)} />
-                <span className="truncate font-semibold">
-                  {r.name || acctLabel(r.account) || "—"}
-                </span>
+                <div className="min-w-0 truncate">
+                  <AccountName id={r.account} name={r.name} />
+                </div>
                 <div className="hidden items-center gap-2 sm:flex">
                   {r.top && (
-                    <Badge variant="neutral" className="max-w-36 truncate font-mono">
+                    <Badge
+                      variant="neutral"
+                      className="max-w-36 truncate font-mono"
+                    >
                       {r.top}
                     </Badge>
                   )}
                   <ConfidenceBar probability={r.probability} />
                 </div>
-                <ChevronRightIcon className="size-3.5 text-muted-foreground" />
+                <div className="flex items-center gap-1">
+                  {!r.partial && !r.error && isMismatch(r.verdict) && (
+                    <DisableButton id={r.account} />
+                  )}
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={msg.app.actions.details}
+                    onClick={() => openDetail(r.id)}
+                  >
+                    <ChevronRightIcon />
+                  </Button>
+                </div>
               </div>
             ))}
           </div>
@@ -733,7 +628,10 @@ export function OverviewPage() {
               return (
                 <ToggleGroupItem key={key} value={key} className="gap-1.5">
                   <span>{msg.overview.feeds[key]}</span>
-                  <Badge variant="neutral" className="h-4 px-1.5 font-mono text-[10px]">
+                  <Badge
+                    variant="neutral"
+                    className="h-4 px-1.5 font-mono text-[10px]"
+                  >
                     {count}
                   </Badge>
                 </ToggleGroupItem>
@@ -765,7 +663,9 @@ export function OverviewPage() {
                       {item.account ? (
                         <button
                           type="button"
-                          onClick={() => openHistoryWith({ account: item.account })}
+                          onClick={() =>
+                            openHistoryWith({ account: item.account })
+                          }
                           className="truncate font-semibold text-foreground transition-colors hover:text-info-foreground"
                         >
                           {acctLabel(item.account)}

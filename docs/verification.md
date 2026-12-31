@@ -1,4 +1,6 @@
-# v0.1.0 本地验收记录
+# 旧版归档 · v0.1.0 本地验收记录
+
+> 以下结果仅对应 v0.1.0。旧版调权、自动保护和宿主测试已退出当前流程，不能用作 0.6.0 的验证结论。
 
 这不是生产账号测试。宿主和面板从指定提交的未修改源码本地编译。模型流、OAuth 测试文件及 Webhook 接收端均为本地夹具。只在独立的参考库更新验收中访问了公开数据源。
 
@@ -14,4 +16,4 @@
 | CPAMC | 官方面板 98adea3111c90721ad458d7c9b547376e2829b9e，Chromium 登录、菜单、鉴权 iframe、五个页签、纯白/浅色/深色联动、英文与 390px 宽度、内嵌许可检查通过；开发交互检查还覆盖了账号抽屉、过滤、多选、白名单外手动检测、保存未启用计划、历史详情、保存设置 |
 | 构建 | Zig 0.14.1，Linux amd64/arm64，ZIP 根目录为单独的 `cpa-codex-sentinel.so`；ELF 与 glibc 基线门禁、`sha256sum -c checksums.txt` 通过 |
 
-[宿主与浏览器复验](host-test.md) · [指纹复验](fingerprint.md) · [测试范围限制](limitations.md)。未执行真实额度消费、真实第三方通知、Codex Pace 联调、arm64 实机、Docker 容器、GitHub 托管工作流或长期持续运行压测。
+[旧版宿主验证归档](host-test.md) · [指纹复验](fingerprint.md) · [测试范围限制](limitations.md)。未执行真实额度消费、真实第三方通知、Codex Pace 联调、arm64 实机、Docker 容器、GitHub 托管工作流或长期持续运行压测。

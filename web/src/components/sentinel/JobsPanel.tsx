@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/hover-card"
 import { Progress } from "@/components/ui/progress"
 import { Separator } from "@/components/ui/separator"
+import { AccountName, DisableButton } from "@/components/sentinel/AccountActions"
 import { ActionHoverCard } from "@/components/sentinel/ActionHoverCard"
 import { CollapsibleCard } from "@/components/sentinel/CollapsibleCard"
 import { TipWrapper } from "@/components/sentinel/HelpTip"
@@ -34,6 +35,7 @@ import {
   clampInt,
   fmtCount,
   fmtShortTime,
+  isMismatch,
   isScreened,
   msLabel,
   num,
@@ -276,7 +278,7 @@ function StagePills({ p, showPrints }: { p: AccountProgress; showPrints: boolean
 }
 
 function LiveAccountCard({ p }: { p: AccountProgress }) {
-  const { lang, msg, acctLabel, openDetail } = useSentinel()
+  const { lang, msg, openDetail } = useSentinel()
   const samples = arr(p.samples)
   const prints = samples.filter((s) => s.kind === "fingerprint")
   const rounds = arr(p.rounds)
@@ -298,13 +300,9 @@ function LiveAccountCard({ p }: { p: AccountProgress }) {
       )}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <strong className="min-w-0 flex-1 truncate text-[13px] font-semibold">
-          {p.name || acctLabel(p.account) || "—"}
-        </strong>
-
-        {p.isolated && p.stage !== "done" && (
-          <ToneBadge text={msg.isolation.badge} tone="violet" help={msg.isolation.resultTip} />
-        )}
+        <div className="min-w-0 flex-1 truncate">
+          <AccountName id={p.account} name={p.name} />
+        </div>
         {p.stage === "done" ? (
           <ResultBadge
             result={p}
@@ -324,6 +322,9 @@ function LiveAccountCard({ p }: { p: AccountProgress }) {
           </span>
         )}
 
+        {p.stage === "done" && !p.partial && !p.error && isMismatch(p.verdict) && (
+          <DisableButton id={p.account} />
+        )}
         {canOpenDetail && (
           <Button
             size="xs"
@@ -517,7 +518,7 @@ function JobRow({ job }: { job: Job }) {
             </TipWrapper>
           )}
           {canRetry && (
-            <TipWrapper text={msg.tips.retryNoVote}>
+            <TipWrapper text={msg.tips.retryUnfinished}>
               <Button
                 size="xs"
                 variant="outline"

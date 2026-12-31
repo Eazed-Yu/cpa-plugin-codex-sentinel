@@ -27,6 +27,7 @@ import { Progress } from "@/components/ui/progress"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
+import { DisableButton } from "@/components/sentinel/AccountActions"
 import { HelpTip } from "@/components/sentinel/HelpTip"
 import { LangTag } from "@/components/sentinel/LangTag"
 import {
@@ -335,7 +336,6 @@ function DetailBody({ data }: { data: DetailResponse }) {
   const candidates = arr(data.candidates)
   const rounds = arr(result.rounds)
   const rankedMap = new Map(rounds.map((r) => [r.round, r]))
-  const changed = Number(result.priority_before) !== Number(result.priority_after)
   const previous = data.previous
 
   const deltaNum =
@@ -366,6 +366,7 @@ function DetailBody({ data }: { data: DetailResponse }) {
             {result.name || acctLabel(result.account) || "—"}
           </h3>
           {result.source && <EnumBadge kind="source" value={result.source} />}
+          <DisableButton id={result.account} />
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="font-mono">{fmtTime(lang, result.time, true)}</span>
@@ -459,27 +460,6 @@ function DetailBody({ data }: { data: DetailResponse }) {
             <div className="inline-flex items-center gap-1.5">
               <span className="text-muted-foreground">{msg.detail.audio}</span>
               <EnumBadge kind="audio" value={result.audio} dot />
-            </div>
-          )}
-          {!result.isolated && result.health && (
-            <div className="inline-flex items-center gap-1.5">
-              <span className="text-muted-foreground">{msg.detail.health}</span>
-              <EnumBadge kind="health" value={result.health} dot />
-            </div>
-          )}
-          {result.isolated ? (
-            <span className="text-muted-foreground">{msg.isolation.resultTip}</span>
-          ) : (
-            <div className="inline-flex items-center gap-1.5">
-              <span className="text-muted-foreground">{msg.detail.priority}</span>
-              <Badge
-                variant={changed ? "warning" : "neutral"}
-                className="font-mono"
-              >
-                {changed
-                  ? `${result.priority_before} → ${result.priority_after}`
-                  : String(result.priority_after)}
-              </Badge>
             </div>
           )}
           {result.mode && (

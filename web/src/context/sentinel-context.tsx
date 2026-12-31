@@ -15,14 +15,12 @@ import {
   store,
 } from "@/lib/cpa-auth"
 import {
-  accountNameText,
   arr,
   buildTest,
   canCheckAccount,
   clone,
   fmtClock,
   int,
-  isAccountOwned,
   modelNameIssue,
   normalizeAccount,
   normalizeAudit,
@@ -34,7 +32,6 @@ import {
   planAccounts,
   runBudgetNote,
   testCalls,
-  uniqueValues,
   validateTest,
 } from "@/lib/format"
 import {
@@ -50,6 +47,7 @@ import type {
   AuditItem,
   Config,
   ConfirmOptions,
+  DisableResponse,
   HistoryResponse,
   Job,
   JobsResponse,
@@ -100,7 +98,7 @@ export type SettingsSection = "action" | "defaultCheck" | "scenarios" | "advance
 
 export interface SettingsFocus {
   section: SettingsSection
-  field?: "cfg-budget" | "cfg-isolation"
+  field?: "cfg-budget"
   seq: number
 }
 
@@ -150,7 +148,6 @@ interface SentinelContextValue {
   updates: AuditItem[]
   audit: AuditItem[]
   notifications: AuditItem[]
-  guard: string
   canPatch: boolean
   updatingBank: boolean
   requestsToday: number
@@ -185,8 +182,6 @@ interface SentinelContextValue {
   setManualTest: React.Dispatch<React.SetStateAction<TestConfig>>
   manualTestTouched: boolean
   setManualTestTouched: React.Dispatch<React.SetStateAction<boolean>>
-  manualApply: boolean
-  setManualApply: React.Dispatch<React.SetStateAction<boolean>>
   manualSelection: Set<string>
   setManualSelection: React.Dispatch<React.SetStateAction<Set<string>>>
   resetManualTest: () => void
@@ -198,8 +193,8 @@ interface SentinelContextValue {
 
   // Commands
   changeConcurrency: (limit: number) => Promise<void>
-  toggleObservation: (account: Account) => Promise<void>
-  runTest: (ids: string[], options?: { test?: TestConfig; apply?: boolean }) => Promise<void>
+  disableAccounts: (ids: string[]) => Promise<void>
+  runTest: (ids: string[]) => Promise<void>
   cancelJob: (id: string) => Promise<void>
   retryJob: (id: string) => Promise<void>
   startPlan: (id: string) => Promise<void>
@@ -207,12 +202,8 @@ interface SentinelContextValue {
   deletePlan: (id: string) => Promise<void>
   savePlan: (plan: Omit<Plan, "id"> & { id?: string }) => Promise<void>
   saveConfig: (payload: Config) => Promise<boolean>
-  resumeGuard: () => Promise<void>
   updateBank: () => Promise<void>
   sendTestNotification: (channel: NotifyChannel) => Promise<void>
-  restoreAccount: (id: string) => Promise<void>
-  releaseAccount: (id: string) => Promise<void>
-  restoreAll: () => Promise<void>
   loadState: (options?: { silent?: boolean }) => Promise<boolean>
 
   // Overlays
@@ -291,7 +282,6 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
   const [updates, setUpdates] = React.useState<AuditItem[]>([])
   const [audit, setAudit] = React.useState<AuditItem[]>([])
   const [notifications, setNotifications] = React.useState<AuditItem[]>([])
-  const [guard, setGuard] = React.useState("")
   const [canPatch, setCanPatch] = React.useState(false)
   const [updatingBank, setUpdatingBank] = React.useState(false)
   const [requestsToday, setRequestsToday] = React.useState(0)
@@ -305,7 +295,6 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
 
   const [manualTest, setManualTest] = React.useState<TestConfig>(() => normalizeTest(null))
   const [manualTestTouched, setManualTestTouched] = React.useState(false)
-  const [manualApply, setManualApply] = React.useState(false)
   const [manualSelection, setManualSelection] = React.useState<Set<string>>(() => new Set())
 
   const [overview, setOverview] = React.useState<OverviewState>({
@@ -341,7 +330,6 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
   const requestsTodayRef = React.useRef(requestsToday)
   const manualTestTouchedRef = React.useRef(manualTestTouched)
   const manualTestRef = React.useRef(manualTest)
-  const manualApplyRef = React.useRef(manualApply)
   const refreshingRef = React.useRef(refreshing)
   const busyRef = React.useRef(busy)
   const keySourceRef = React.useRef(keySource)
@@ -357,7 +345,6 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
     requestsTodayRef.current = requestsToday
     manualTestTouchedRef.current = manualTestTouched
     manualTestRef.current = manualTest
-    manualApplyRef.current = manualApply
     refreshingRef.current = refreshing
     busyRef.current = busy
     keySourceRef.current = keySource
@@ -522,7 +509,6 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
       setUpdates([])
       setAudit([])
       setNotifications([])
-      setGuard("")
       setUpdatingBank(false)
       setOverview({ rows: [], total: 0, loading: false, loaded: false, error: "" })
       setManualSelection(new Set())
@@ -569,7 +555,6 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
     setUpdates(nextUpdates)
     setAudit(arr(data.audit).map(normalizeAudit))
     setNotifications(arr(data.notifications).map(normalizeAudit))
-    setGuard(String(data.guard || ""))
     setCanPatch(Boolean(data.can_patch))
     setUpdatingBank(Boolean(data.updating))
     setRequestsToday(Number(data.requests_today || 0))
@@ -1036,48 +1021,20 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
     [loadOverview, loadState, scheduleNextJobsPoll]
   )
 
-  const toggleObservation = React.useCallback(
-    async (account: Account) => {
-      if (!account.disabled || !account.isolation_key) return
-      const m = getMessages(langRef.current)
-      const apply = !account.observing
-      if (apply) {
-        const ok = await confirm({
-          title: m.isolation.join,
-          message: fmtMsg(m.isolation.joinConfirm, { name: accountNameText(account) }),
-          confirmLabel: m.isolation.join,
-        })
-        if (!ok) return
-      }
-      await runAction(`observe:${account.id}`, async () => {
-        const res = await apiClient.call<{ ok: boolean }>("observe", {
-          account: account.id,
-          id: account.isolation_key,
-          apply,
-        })
-        if (res.ok !== true) throw new Error(m.errors.operation_failed)
-        if (await loadState()) {
-          toast.success(apply ? m.isolation.joined : m.isolation.left)
-        }
-      })
-    },
-    [apiClient, confirm, loadState, runAction]
-  )
-
   const runTest = React.useCallback(
-    async (ids: string[], options?: { test?: TestConfig; apply?: boolean }) => {
+    async (ids: string[]) => {
       if (busyRef.current.parallel) return
       const l = langRef.current
       const m = getMessages(l)
       const cfg = configRef.current
-      const selected = new Set(uniqueValues(ids))
+      const selected = new Set(ids)
       const targets = accounts.filter((a) => selected.has(a.id) && canCheckAccount(a, cfg))
       const list = targets.map((a) => a.id)
       if (!list.length) {
         toast.error(selected.size ? m.errors.no_available_accounts : m.validation.selectOneToRun)
         return
       }
-      const draft = options?.test || manualTestRef.current
+      const draft = manualTestRef.current
       const isQuestion = draft.mode === "question"
       const question = isQuestion ? draft.question : undefined
       if (isQuestion && (!question?.prompt.trim() || !question.pattern.trim())) {
@@ -1092,12 +1049,6 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
         toast.error(issue)
         return
       }
-      const isolatedCount = targets.filter((a) => a.disabled).length
-      const apply =
-        !isQuestion &&
-        isolatedCount < list.length &&
-        cfg.allow_manual &&
-        (options?.apply === undefined ? manualApplyRef.current : options.apply)
       const maxCalls = list.length * testCalls(test, cfg.audio_models).max
       if (!maxCalls) {
         toast.error(m.manual.cost.disabled)
@@ -1112,10 +1063,8 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
             prompt: question.prompt.slice(0, 100) + (question.prompt.length > 100 ? "…" : ""),
           }) : "") +
           fmtMsg(m.confirm.startMsg, { count: list.length, max: maxCalls }) +
-          runBudgetNote(l, list.length, test, cfg, requestsTodayRef.current, isolatedCount) +
-          (apply ? m.confirm.startApplyNote : ""),
+          runBudgetNote(l, list.length, test, cfg, requestsTodayRef.current),
         confirmLabel: m.confirm.startBtn,
-        danger: apply && cfg.action === "auto",
       })
       if (!ok) return
       await runAction("run", async () => {
@@ -1123,10 +1072,6 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
           ids: list,
           test,
           question,
-          apply,
-          isolation_keys: Object.fromEntries(
-            targets.filter((a) => a.disabled).map((a) => [a.id, a.isolation_key])
-          ),
         })
         await trackStartedJob(res)
         if (connectedRef.current) {
@@ -1169,7 +1114,7 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
   const startPlan = React.useCallback(
     async (id: string) => {
       const plan = plans.find((p) => p.id === id)
-      if (!plan) return
+      if (!plan || plan.retired) return
       const l = langRef.current
       const m = getMessages(l)
       const cfg = configRef.current
@@ -1179,14 +1124,12 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
         toast.error(m.errors.no_available_accounts)
         return
       }
-      const isolatedCount = targets.filter((a) => a.disabled).length
       const limit = count * testCalls(plan.test, cfg.audio_models).max
       const ok = await confirm({
         title: m.confirm.runPlanTitle,
         message:
           fmtMsg(m.confirm.runPlanMsg, { name: plan.name, count, max: limit }) +
-          runBudgetNote(l, count, plan.test, cfg, requestsTodayRef.current, isolatedCount) +
-          (isolatedCount < count ? m.confirm.startApplyNote : ""),
+          runBudgetNote(l, count, plan.test, cfg, requestsTodayRef.current),
         confirmLabel: m.confirm.runPlanBtn,
       })
       if (!ok) return
@@ -1202,7 +1145,7 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
   const togglePlan = React.useCallback(
     async (id: string) => {
       const plan = plans.find((item) => item.id === id)
-      if (!plan) return
+      if (!plan || plan.retired) return
       const ed = getMessages(langRef.current).schedule.editor
       await runAction(`plan-toggle:${id}`, async () => {
         await apiClient.call("plan", { plan: { ...plan, enabled: !plan.enabled } })
@@ -1247,14 +1190,6 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
   const saveConfig = React.useCallback(
     async (payload: Config): Promise<boolean> => {
       const m = getMessages(langRef.current)
-      if (payload.action === "auto" && savedConfig.action !== "auto") {
-        const ok = await confirm({
-          title: m.confirm.enableAutoTitle,
-          message: m.confirm.enableAutoMsg,
-          confirmLabel: m.confirm.enableAutoBtn,
-        })
-        if (!ok) return false
-      }
       let succeeded = false
       await runAction("config", async () => {
         await apiClient.call("config", { config: payload })
@@ -1264,16 +1199,8 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
       })
       return succeeded
     },
-    [apiClient, confirm, loadState, runAction, savedConfig.action]
+    [apiClient, loadState, runAction]
   )
-
-  const resumeGuard = React.useCallback(async () => {
-    await runAction("resume", async () => {
-      await apiClient.call("resume")
-      await loadState({ silent: true })
-      toast.success(getMessages(langRef.current).app.guard.resumed)
-    })
-  }, [apiClient, loadState, runAction])
 
   const updateBank = React.useCallback(async () => {
     await runAction("update", async () => {
@@ -1300,9 +1227,10 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
     [apiClient, loadState, runAction]
   )
 
+  const accountsById = React.useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts])
   const acctById = React.useCallback(
-    (id: string) => accounts.find((a) => a.id === id) || null,
-    [accounts]
+    (id: string) => accountsById.get(id) ?? null,
+    [accountsById]
   )
 
   const acctLabel = React.useCallback(
@@ -1315,64 +1243,53 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
     [accounts]
   )
 
-  const restoreAccount = React.useCallback(
-    async (id: string) => {
-      const account = acctById(id)
-      const name = account ? accountNameText(account) : id
-      const c = getMessages(langRef.current).confirm
-      const ok = await confirm({
-        title: c.restoreTitle,
-        message:
-          account && account.original !== null
-            ? fmtMsg(c.restoreMsgWithOrig, { name, orig: account.original })
-            : fmtMsg(c.restoreMsgNoOrig, { name }),
-        confirmLabel: c.restoreBtn,
-      })
-      if (!ok) return
-      await runAction(`restore:${id}`, async () => {
-        await apiClient.call("restore", { id })
-        await loadState({ silent: true })
-        toast.success(c.restored)
-      })
-    },
-    [acctById, apiClient, confirm, loadState, runAction]
-  )
-
-  const releaseAccount = React.useCallback(
-    async (id: string) => {
-      const account = acctById(id)
-      const name = account ? accountNameText(account) : id
+  const disableAccounts = React.useCallback(
+    async (ids: string[]) => {
+      if (!canPatch || busyRef.current.disable) return
+      const targets = [...new Set(ids)]
+        .map(acctById)
+        .filter((a): a is Account => Boolean(a?.id && !a.disabled))
+      if (!targets.length) return
       const m = getMessages(langRef.current)
+      const c = m.confirm
+      const names = targets.map((a) =>
+        a.name && a.name !== a.id ? `${a.name} · ${a.id}` : a.id
+      )
       const ok = await confirm({
-        title: m.confirm.releaseTitle,
-        message: fmtMsg(m.confirm.releaseMsg, { name }),
-        confirmLabel: m.app.actions.confirm,
+        title: fmtMsg(c.disableTitle, { count: targets.length }),
+        message: c.disableMsg + "\n\n" + names.join("\n"),
+        confirmLabel: m.accounts.disable,
+        danger: true,
       })
       if (!ok) return
-      await runAction(`release:${id}`, async () => {
-        await apiClient.call("release", { id })
-        await loadState({ silent: true })
-        toast.success(m.confirm.released)
+      await runAction("disable", async () => {
+        // The host processes accounts sequentially with a 10s timeout per write.
+        const res = await apiClient.call<DisableResponse>(
+          "disable",
+          { ids: targets.map((a) => a.id) },
+          { timeoutMs: 30_000 + 10_000 * targets.length }
+        )
+        if (!Array.isArray(res.disabled) || !Array.isArray(res.failed)) {
+          throw new Error(m.errors.invalidResponse)
+        }
+        const disabled = new Set(res.disabled)
+        if (disabled.size) {
+          setAccounts((prev) => prev.map((a) => disabled.has(a.id) ? { ...a, disabled: true } : a))
+          setManualSelection((prev) => new Set([...prev].filter((id) => !disabled.has(id))))
+        }
+        const summary = fmtMsg(c.disabledCount, { count: disabled.size })
+        if (res.failed.length) {
+          toast.error(fmtMsg(c.disableFailed, { summary, count: res.failed.length }), {
+            description: res.failed.map((id) => acctById(id)?.name || id).join(", "),
+          })
+        } else {
+          toast.success(summary)
+        }
+        await loadState()
       })
     },
-    [acctById, apiClient, confirm, loadState, runAction]
+    [acctById, apiClient, canPatch, confirm, loadState, runAction]
   )
-
-  const restoreAll = React.useCallback(async () => {
-    const ownedCount = accounts.filter(isAccountOwned).length
-    const c = getMessages(langRef.current).confirm
-    const ok = await confirm({
-      title: c.restoreAllTitle,
-      message: fmtMsg(c.restoreAllMsg, { count: ownedCount }),
-      confirmLabel: c.restoreAllBtn,
-    })
-    if (!ok) return
-    await runAction("restore-all", async () => {
-      await apiClient.call("restore", {})
-      await loadState({ silent: true })
-      toast.success(c.restoredAll)
-    })
-  }, [accounts, apiClient, confirm, loadState, runAction])
 
   const toggleJobExpanded = React.useCallback((jobId: string, currentExpanded: boolean) => {
     setJobExpanded((prev) => ({ ...prev, [jobId]: !currentExpanded }))
@@ -1433,7 +1350,6 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
     updates,
     audit,
     notifications,
-    guard,
     canPatch,
     updatingBank,
     requestsToday,
@@ -1456,8 +1372,6 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
     setManualTest,
     manualTestTouched,
     setManualTestTouched,
-    manualApply,
-    setManualApply,
     manualSelection,
     setManualSelection,
     resetManualTest,
@@ -1465,7 +1379,7 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
     loadOverview,
     historyEpoch,
     changeConcurrency,
-    toggleObservation,
+    disableAccounts,
     runTest,
     cancelJob,
     retryJob,
@@ -1474,12 +1388,8 @@ export function SentinelProvider({ children }: { children: React.ReactNode }) {
     deletePlan,
     savePlan,
     saveConfig,
-    resumeGuard,
     updateBank,
     sendTestNotification,
-    restoreAccount,
-    releaseAccount,
-    restoreAll,
     loadState,
     confirmState,
     confirm,

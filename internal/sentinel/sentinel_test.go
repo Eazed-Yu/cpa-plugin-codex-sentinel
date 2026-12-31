@@ -8,9 +8,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,81 +56,21 @@ func TestStrategiesAndAlias(t *testing.T) {
 		}
 	}
 }
-func TestHealthTransitions(t *testing.T) {
-	c := defaults()
-	h := Health{Health: "unknown"}
-	r := evidence{fingerprint: true, Result: Result{Job: "one", Time: 1000, Model: c.PolicyModel, Verdict: "model_mismatch"}}
-	advance(&h, r, c, false)
-	if h.Bad != 0 {
-		t.Fatal("manual")
-	}
-	advance(&h, r, c, true)
-	if h.Health != "suspect" {
-		t.Fatal(h)
-	}
-	r.Time += 600
-	advance(&h, r, c, true)
-	if h.Bad != 1 {
-		t.Fatal("duplicate")
-	}
-	r.Job = "two"
-	r.Time = 1100
-	advance(&h, r, c, true)
-	if h.Bad != 1 {
-		t.Fatal("too early")
-	}
-	for _, code := range []string{"http_429", "http_401", "http_403", "timeout", "fingerprint_stalled", "fingerprint_overrun", "bank_unavailable", "insufficient_samples", "routing_mismatch", "config_changed", "cancelled"} {
-		x := r
-		x.Time = 2000
-		x.fail(code)
-		advance(&h, x, c, true)
-		if h.Bad != 1 || h.LastValid != "model_mismatch" || h.Health != "suspect" {
-			t.Fatal(code, h)
-		}
-	}
-	r.Time = 2000
-	if advance(&h, r, c, true) != "confirmed_anomaly" || h.Health != "degraded" {
-		t.Fatal(h)
-	}
-	r.Verdict = "matched"
-	r.Time += 400
-	r.Job = "three"
-	advance(&h, r, c, true)
-	if h.Health != "recovering" {
-		t.Fatal(h)
-	}
-	r.Job = "four"
-	r.Time += 400
-	advance(&h, r, c, true)
-	if h.Health != "healthy" || h.Good != 2 || h.Recovered != r.Time {
-		t.Fatal(h)
-	}
-	r.Model = "other"
-	if vote(r, c) != 0 {
-		t.Fatal("unrelated model")
-	}
-	r.Model = c.PolicyModel
-	r.fingerprint = false
-	r.Verdict = "audio_mismatch"
-	if vote(r, c) != 0 {
-		t.Fatal("audio voted")
-	}
-}
 
 // The fake host behaves like an adversarial scheduler when a pin is missing.
 // It never silently falls back to the requested credential.
 type localHost struct {
-	mu                    sync.Mutex
-	file                  entry
-	present, wrong, block bool
-	failure               string
-	opened, closed        chan struct{}
-	calls, patches        int
-	err                   error
+	mu             sync.Mutex
+	file           entry
+	wrong, block   bool
+	failure        string
+	opened, closed chan struct{}
+	calls          int
+	err            error
 }
 
 func hostFixture() *localHost {
-	return &localHost{file: entry{ID: "codex-A.json", Index: "index-A", Name: "codex-A.json", Provider: "codex", Source: "file", Email: "redacted@example.com", Priority: 100}, present: true, opened: make(chan struct{}, 1), closed: make(chan struct{})}
+	return &localHost{file: entry{ID: "codex-A.json", Index: "index-A", Name: "codex-A.json", Provider: "codex", Source: "file", Email: "redacted@example.com"}, opened: make(chan struct{}, 1), closed: make(chan struct{})}
 }
 func (h *localHost) call(method string, req, out any) error {
 	h.mu.Lock()
@@ -146,9 +83,7 @@ func (h *localHost) call(method string, req, out any) error {
 		x = object{"auth": h.file}
 	case "host.auth.get":
 		m := object{"type": "codex", "plan_type": "plus", "email": h.file.Email, "access_token": "SECRET_OAUTH", "account_id": "private-identity"}
-		if h.present {
-			m["priority"] = h.file.Priority
-		}
+		m["disabled"] = h.file.Disabled
 		x = object{"name": h.file.Name, "auth_index": h.file.Index, "json": m}
 	case "host.model.execute_stream":
 		h.calls++
@@ -223,7 +158,7 @@ func TestPinnedProbeAndPrivacy(t *testing.T) {
 	a, h, x := appFixture(t)
 	opt := a.cfg.Test
 	opt.Mode = "audio_only"
-	id, e := a.start([]string{x.ID}, opt, "manual", false, "", false)
+	id, e := a.start([]string{x.ID}, opt, "manual", "", false)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -232,7 +167,7 @@ func TestPinnedProbeAndPrivacy(t *testing.T) {
 		t.Fatal(j)
 	}
 	var r Result
-	if one(a.db, "SELECT data FROM results WHERE job=?", &r, id) != nil || r.Audio != "unheard" || r.Actual != "returned-model" || r.Tokens != 7 || r.Health != "unknown" || h.err != nil {
+	if one(a.db, "SELECT data FROM results WHERE job=?", &r, id) != nil || r.Audio != "unheard" || r.Actual != "returned-model" || r.Tokens != 7 || h.err != nil {
 		t.Fatal(r, h.err)
 	}
 	for _, op := range []string{"state", "detail", "history", "jobs", "trend"} {
@@ -261,12 +196,12 @@ func TestProbeFailureAndRouting(t *testing.T) {
 		h.failure = tc[0]
 		h.wrong = h.failure == ""
 		r := a.inspect(a.ctx, x, Job{}, s, nil)
-		if r.Verdict != tc[1] || r.Error != tc[2] || vote(r, s.Config) != 0 || strings.Contains(encode(r), "SECRET_OAUTH") {
+		if r.Verdict != tc[1] || r.Error != tc[2] || strings.Contains(encode(r), "SECRET_OAUTH") {
 			t.Fatal(r)
 		}
 	}
 	s.Test.Mode = "fingerprint_only"
-	if r := a.inspect(a.ctx, x, Job{}, s, nil); r.Error != "bank_unavailable" || vote(r, s.Config) != 0 {
+	if r := a.inspect(a.ctx, x, Job{}, s, nil); r.Error != "bank_unavailable" {
 		t.Fatal(r)
 	}
 }
@@ -277,7 +212,7 @@ func TestPlanExclusionAndCancel(t *testing.T) {
 	p.Test.Mode = "audio_only"
 	id, _ := a.setPlan(p)
 	other, _ := a.setPlan(p)
-	jid, e := a.start(nil, p.Test, "plan", true, id, false)
+	jid, e := a.start(nil, p.Test, "plan", id, false)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -286,10 +221,10 @@ func TestPlanExclusionAndCancel(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("not opened")
 	}
-	if _, e = a.start(nil, p.Test, "plan", true, id, false); e != errBusy {
+	if _, e = a.start(nil, p.Test, "plan", id, false); e != errBusy {
 		t.Fatal(e)
 	}
-	if _, e = a.start(nil, p.Test, "plan", true, other, false); e != errEmpty {
+	if _, e = a.start(nil, p.Test, "plan", other, false); e != errEmpty {
 		t.Fatal(e)
 	}
 	if _, e = a.command(command{Op: "cancel", ID: jid}); e != nil {
@@ -298,10 +233,9 @@ func TestPlanExclusionAndCancel(t *testing.T) {
 	if j := waitJob(t, a, jid); j.Status != "cancelled" {
 		t.Fatal(j)
 	}
-	var state Health
-	_ = optional(a.db, "SELECT data FROM health WHERE id=?", &state, x.ID)
-	if state.Bad != 0 || state.Good != 0 {
-		t.Fatal(state)
+	var state screening
+	if err := optional(a.db, "SELECT data FROM accounts WHERE id=?", &state, x.ID); err != nil || state.LastResult != "" {
+		t.Fatal(state, err)
 	}
 }
 func TestWALRecoveryAndBudget(t *testing.T) {
@@ -323,106 +257,8 @@ func TestWALRecoveryAndBudget(t *testing.T) {
 	}
 	defer b.Close()
 	var v int
-	if b.db.QueryRow("PRAGMA user_version").Scan(&v) != nil || v != 2 || b.reserve(1) || waitJob(t, b, "old").Status != "interrupted" {
+	if b.db.QueryRow("PRAGMA user_version").Scan(&v) != nil || v != 3 || b.reserve(1) || waitJob(t, b, "old").Status != "interrupted" {
 		t.Fatal("restart")
-	}
-}
-func (h *localHost) management(t *testing.T, fail bool) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		var patch map[string]json.RawMessage
-		if r.URL.Path != "/v8/management/credentials/fields" || r.Method != "PATCH" || r.Header.Get("Authorization") != "Bearer test-key" || json.NewDecoder(r.Body).Decode(&patch) != nil || len(patch) != 2 || string(patch["name"]) != encode(h.file.ID) {
-			t.Error("invalid patch")
-			w.WriteHeader(400)
-			return
-		}
-		h.patches++
-		if fail {
-			w.WriteHeader(500)
-			return
-		}
-		h.present = string(patch["priority"]) != "null"
-		h.file.Priority = 0
-		_ = json.Unmarshal(patch["priority"], &h.file.Priority)
-		fmt.Fprint(w, `{"status":"ok"}`)
-	}))
-	t.Cleanup(server.Close)
-	t.Setenv("CODEX_SENTINEL_MANAGEMENT_URL", server.URL)
-	t.Setenv("CODEX_SENTINEL_MANAGEMENT_KEY", "test-key")
-}
-func TestPriorityOwnership(t *testing.T) {
-	for _, mode := range []string{"present", "absent", "manual", "failure", "lower"} {
-		t.Run(mode, func(t *testing.T) {
-			a, h, x := appFixture(t)
-			h.management(t, mode == "failure")
-			if mode == "absent" {
-				h.present = false
-				h.file.Priority = 0
-			}
-			if mode == "lower" {
-				h.file.Priority = -200
-			}
-			x, _ = a.fresh(x)
-			p, e := a.change(x, false)
-			if mode == "lower" {
-				if h.patches != 0 || p != -200 {
-					t.Fatal(p)
-				}
-				return
-			}
-			var o Ownership
-			if one(a.db, "SELECT data FROM owners WHERE id=?", &o, x.ID) != nil {
-				t.Fatal("no intent")
-			}
-			if mode == "failure" {
-				if e == nil || owned(o) || o.Intent != "demote" {
-					t.Fatal(o, e)
-				}
-				x.Ownership = o
-				if a.reconcile(x) != nil {
-					t.Fatal("reconcile")
-				}
-				return
-			}
-			if e != nil || p != -100 || !owned(o) {
-				t.Fatal(p, e, o)
-			}
-			if mode == "manual" {
-				h.file.Priority = 9
-			}
-			e = a.restore(x.ID)
-			if mode == "manual" {
-				if e == nil || h.file.Priority != 9 || h.patches != 1 {
-					t.Fatal(e)
-				}
-				return
-			}
-			if e != nil || h.present != x.present || h.file.Priority != x.Priority {
-				t.Fatal(e, h.file.Priority)
-			}
-		})
-	}
-}
-func TestMassAnomalyAndRatio(t *testing.T) {
-	a, h, x := appFixture(t)
-	h.management(t, false)
-	a.cfg.Action = "auto"
-	a.cfg.BadCount = 1
-	y := x
-	y.ID = "second"
-	batch := map[string]evidence{}
-	for _, u := range []target{x, y} {
-		batch[u.ID] = evidence{fingerprint: true, Result: Result{Job: "one", Account: u.ID, Time: now(), Model: a.cfg.PolicyModel, Verdict: "model_mismatch"}}
-	}
-	if e := a.finalize([]target{x, y}, batch, Snapshot{Config: a.cfg, Apply: true}, 2, ""); e != nil || a.guard != "mass_anomaly" || h.patches != 0 {
-		t.Fatal(e, a.guard)
-	}
-	a.guard = ""
-	x.Health = Health{Health: "degraded", Bad: 2, LastJob: "one"}
-	a.adjust(x, batch[x.ID], 1)
-	if h.patches != 0 {
-		t.Fatal("ratio exceeded")
 	}
 }
 func TestUnknownSchema(t *testing.T) {
@@ -431,7 +267,7 @@ func TestUnknownSchema(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer db.Close()
-	_, _ = db.Exec("PRAGMA user_version=2")
+	_, _ = db.Exec("PRAGMA user_version=4")
 	if migrate(db) == nil {
 		t.Fatal("schema downgrade")
 	}

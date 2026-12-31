@@ -1,14 +1,16 @@
 # Codex Sentinel
 
-[简体中文](README.md) · [MIT](LICENSE) · [Limitations](docs/limitations.md) · [Host test](docs/host-test.md)
+[简体中文](README.md) · [Deployment](docs/deployment.md) · [Configuration](docs/configuration.md) · [Management API](docs/ui-api.md) · [Limitations](docs/limitations.md) · [MIT](LICENSE)
 
-A native Linux c-shared plugin for CLIProxyAPI **v8.1.40**. It adds **Codex 智能巡检** to the official management center. The embedded page supports English and Chinese. Inspect Codex files individually or in batches, schedule checks, compare historical model evidence, send alerts, and optionally lower and restore native credential priority. No external worker, JS runtime, Python service or database server is required.
+A native Linux plugin for **CLIProxyAPI v8.1.40**. Open **Codex 智能巡检** in the official management center to check enabled Codex credentials with randomized audio, Dubias multilingual fingerprints or manual Q&A. The embedded console supports English and Chinese. Schedules run inside CPA even when the page is closed. No external worker, database server or cron job is required.
 
-### Install
+**Before upgrading to 0.6.0**, pause old plans and automatic adjustments. If the old plugin ever changed credential priorities, review and restore each original `priority` in the old version and resolve conflicts. Stop CPA and back up the credentials and entire plugin data directory before replacing the library. The new version cannot adjust or restore priorities. Legacy `auto` becomes `alert`. Disabled-only plans are locked off and can only be deleted and recreated. See [deployment](docs/deployment.md).
 
-[Latest release and checksums](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/latest) · [Build status](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
+## Install
 
-Verify the platform ZIP against checksums.txt. Extract `cpa-codex-sentinel.so` to a trusted plugin directory. Merge this into CPA's v8 config; keep your management credentials, existing plugins and routing untouched.
+[Download 0.6.0 and checksums](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/tag/0.6.0) · [Build status](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
+
+Verify `cpa-codex-sentinel_0.6.0_linux_amd64.zip` or `cpa-codex-sentinel_0.6.0_linux_arm64.zip` against `checksums.txt`. Extract `cpa-codex-sentinel.so` into a trusted plugin directory separate from your credentials. Merge the following into CPA's configuration, preserving management authentication, existing plugins and routing.
 
 ```yaml
 config-version: 8
@@ -20,44 +22,50 @@ plugins:
       enabled: true
 ```
 
-Set `CODEX_SENTINEL_DIR=/var/lib/codex-sentinel` in the CPA process environment and give the service user read/write access to this private directory. Restart CPA and open the menu. For Docker, mount the plugin directory read-only and a separate writable volume at the data directory. Use a single instance per database. See [deployment](docs/deployment.md).
+Set `CODEX_SENTINEL_DIR=/var/lib/codex-sentinel` in the CPA process environment, grant the service user read/write access and restart CPA. Use one instance per data directory. For Docker, mount the plugin directory read-only and a separate writable data volume. Use same-origin CPAMC. If the management key has not been remembered, enter it in the embedded page for this session.
 
-Use same-origin CPAMC. If CPAMC has not remembered the management key, enter it in the iframe for this session. Management requests require host authentication and v8 instance identity headers. The public page is static and contains no credentials.
+## Checks and schedules
 
-### Disabled accounts
+**Checks spend real quota.** Review the target models, audio support list and daily budget before selecting an account. A fresh installation records results only, with no schedules, notifications or automatic reference updates. Manual checks, retries and plans skip disabled credentials. The default concurrency is four accounts. Enable `skip_cooling` to skip cooling accounts as well. It defaults to `false` on new installations.
 
-Disabled files rest by default: no Sentinel probes, including retries. This does not disable the host's OAuth refresh. Choose manual or manual + scheduled isolation in Settings, then explicitly enroll each disabled file on the inspection page. Existing plans select enabled accounts only. Re-enroll after file changes. Stopping observation cancels in-flight checks but cannot retract requests already sent.
+| Mode | Behavior |
+|---|---|
+| `adaptive` (default) | Screen with audio when the model is listed. Use fingerprints for mismatched, unsupported or inapplicable audio and on every 12th successful screen. Set `period=0` to disable the periodic check. |
+| `audio_only` | Check the order of randomized long and short tones. |
+| `fingerprint_only` | Run 1–12 rounds of three numeric challenges each. |
+| `full` | Collect audio and fingerprint evidence. The Full preset uses one audio call and three rounds. |
 
-Isolated probes use the host HTTP transport and the file's current Codex access token, not the business scheduler. They spend real quota and cannot vote, change priority or enable an account. With alerts configured, three consecutive fingerprint matches in the same plan prompt human review.
+Open completed results while the remaining accounts run. One invalid sample per account can be replaced if the budget allows. All rounds must be complete and agree on the leading candidate. The default `threshold` is 0.8 and `min_samples` is 3. **Relative probabilities describe the candidates in the [reference bank](docs/fingerprint.md) only. They cannot establish a model's identity or prove degradation.**
 
-### Safe rollout
+- `accounts[].last_result` shows the latest inspection verdict. Only `model_mismatch`, `family_mismatch` and `audio_mismatch` count as clear anomalies.
+- `audio_unsupported` is a separate capability notice. It does not trigger an anomaly alert or early retest. Neither do version drift, incomplete evidence or request errors.
+- A plan uses `retest` (default 60 minutes) for each account with a clear anomaly and the normal interval or daily time otherwise. With **Check new accounts** enabled, saving marks current matching accounts as seen. Newly discovered eligible accounts get a background check.
 
-Start with one account and **Record only**. No schedules, notifications, network bank updates or automatic writes are enabled by default. Checks spend real quota. Review the target model and **Model supports audio** in Settings. **Common situations** fills in suggested combinations; nothing applies until you save. New installations check up to four accounts concurrently. The inspection page shows the per-account queue, audio result, live fingerprint counts and scores. Open completed results while the remaining accounts run. Only verified complete responses are scored.
+## Notifications and manual disabling
 
-**Manual Q&A**: under Check, select Q&A, enter a prompt (up to 2000 characters) and match the trimmed answer by literal substring, exact text or Go RE2 pattern (up to 256 characters), optionally ignoring case. For “Reply only with OK”, try `^OK[.!]?$`. Empty, incomplete, misrouted or oversized (>16 KiB) responses are not scored. Save named presets as plain text in this browser only. Saving validates the rule without calling a model. Since 0.5.1, View Q&A shows the original question and rule, the verified answer even on a miss, and the first match highlighted in context. These are retained as plain text with history and may appear in backups. Failed or cancelled checks retain no answer. Earlier records cannot be backfilled. Do not use sensitive data. Each run uses one request per account under the normal budget and isolation rules. No schedules, default mode, job retries, health, priority, notification streak or fingerprint trend updates.
+The default `record` action only saves results. Choose `alert` to also send [notifications](docs/notifications.md) for clear anomalies. Neither option automatically disables credentials. To enable manual disabling, set `CODEX_SENTINEL_MANAGEMENT_URL` to the CPA loopback origin (for example `http://127.0.0.1:8317`) and supply `CODEX_SENTINEL_MANAGEMENT_KEY` in the CPA process environment. Check that `state.can_patch=true`. Checks and alerts work without these variables. Review each account after a batch operation. Re-enable credentials in CPA itself.
 
-When creating a plan, you can enable **Check new accounts**. Existing accounts in the plan scope are marked as seen when saved, and a newly discovered matching account starts one check in the background.
+For [API clients](docs/ui-api.md), omitting `ids` from a manual `run` selects all eligible enabled accounts. Explicit `[]` and `null` are rejected. `disable` always requires a nonempty list of account IDs.
 
- Smart starts with audio and adds one group of three when needed. Full uses audio and three groups of three. One invalid answer per account can be replaced if the daily budget allows it. Completed groups remain visible after interruption. Partial evidence cannot change priority. Existing plans keep their configured group count. Adaptive mode starts with audio, falls back to fingerprints for unsupported or anomalous audio and rechecks periodically. The distribution is **relative to the reference bank, not a probability of identity or degradation**. Invalid samples, ambiguous routing, cancellation and quota errors never confirm a demotion.
+## Manual Q&A
 
-Automatic adjustment requires an explicit policy, a matching policy model and confirmation thresholds. Also set `CODEX_SENTINEL_MANAGEMENT_URL=http://127.0.0.1:8317` (the actual loopback CPA origin without an API suffix) and `CODEX_SENTINEL_MANAGEMENT_KEY`. The authenticated v8 fields API patches priority only. No full credential writes, scheduler registration, disabled writes or changes to business affinity. A missing original priority may be restored as JSON null, which has the same runtime default on the tested host. The host does not support compare-and-swap; avoid concurrent edits. Run **Restore all priorities** and review conflicts before uninstalling. Remove the configuration and shared object after stopping CPA. Retain the database until recovery is verified.
+Under Check, select Q&A, enter a prompt (up to 2000 characters) and match the trimmed answer by literal substring, exact text or Go RE2 pattern (up to 256 characters), optionally ignoring case. For “Reply only with OK”, try `^OK[.!]?$`. Empty, incomplete, misrouted or oversized (>16 KiB) answers are unscored. Each account uses one request under the normal budget and concurrency limits. Q&A cannot be scheduled, made the default or retried as a job. It leaves inspection verdicts, periodic counts, alerts and fingerprint trends unchanged.
 
-Notification channels use environment secrets, documented in [notifications](docs/notifications.md). [Configuration](docs/configuration.md) · [API](docs/ui-api.md) · [ABI](docs/abi.md) · [Third-party notices](docs/third-party.md).
+Named presets are stored in plain text in this browser. Saving validates the rule without a model call. The prompt goes upstream. In history, View Q&A shows the prompt, rule, verified answer and first match in context. Failed or cancelled checks retain no answer. History and backups may contain plain text. Avoid sensitive input.
 
-### Build and test
+## Build and release
 
-Linux, Go 1.26.6+, Node.js 22+ & pnpm (when modifying the `web/` frontend), cgo, make, Python 3 for packaging/host tests, openssl for local TLS fixtures. The official host requires Go 1.26.10; use GOTOOLCHAIN=auto.
+Use Linux, Go 1.26.6+, Node.js 22+, pnpm, make and cgo. Packaging uses Zig 0.14.1 for cross-compilation and Python 3 for the packaging script.
 
 ```sh
 make tools
-make web-install && make web
 export PATH="$HOME/.local/bin:$PATH"
-go test ./...
-go test -race ./...
-go vet ./...
-make dist VERSION=0.5.2
+make web-install && make web
+go test ./... && go test -race ./... && go vet ./...
+make dist VERSION=0.6.0
 (cd dist && sha256sum -c checksums.txt)
-python3 scripts/host-smoke.py /path/to/CLIProxyAPI dist/cpa-codex-sentinel.so
 ```
 
-The release workflow builds Linux amd64 and arm64 glibc archives. Tagged releases use the official store layout. The repository does not include a preconfigured GitHub owner or auto-enroll in the plugin store.
+The release tag is `0.6.0` without a `v` prefix. Release assets include Linux amd64 and arm64 ZIPs plus `checksums.txt`. Publishing does not automatically submit the plugin to the store.
+
+[Architecture](docs/architecture.md) · [ABI](docs/abi.md) · [Compatibility](docs/compatibility.md) · [Third-party notices](docs/third-party.md)

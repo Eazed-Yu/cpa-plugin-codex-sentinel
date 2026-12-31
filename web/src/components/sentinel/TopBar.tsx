@@ -7,7 +7,6 @@ import {
   HistoryIcon,
   LayoutGridIcon,
   MoonIcon,
-  PauseIcon,
   PlayIcon,
   RefreshCwIcon,
   SlidersHorizontalIcon,
@@ -16,12 +15,6 @@ import {
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@/components/ui/hover-card"
-import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { TipWrapper } from "@/components/sentinel/HelpTip"
 import { BudgetPill } from "@/components/sentinel/StatusBadge"
@@ -51,14 +44,11 @@ export function TopBar() {
     refreshing,
     loading,
     updatedAt,
-    guard,
-    busy,
     config,
     requestsToday,
     runningJobCount,
     setConnDialogOpen,
     openSettingsSection,
-    resumeGuard,
     refreshState,
     cycleTheme,
     toggleLang,
@@ -81,9 +71,6 @@ export function TopBar() {
   const themeTitle = fmtMsg(msg.app.actions.themeTip, { mode: themeLabel })
   const ThemeIcon =
     themeMode === "auto" ? ContrastIcon : themeMode === "dark" ? MoonIcon : SunIcon
-
-  const guardReason =
-    guard === "bank_changed" ? msg.app.guard.bankChanged : msg.app.guard.massAnomaly
 
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-background/88 backdrop-blur-md">
@@ -122,45 +109,6 @@ export function TopBar() {
         </Tabs>
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          {connected && guard && (
-            <HoverCard openDelay={120} closeDelay={100}>
-              <HoverCardTrigger asChild>
-                <Badge
-                  variant="warning"
-                  asChild
-                  className="h-7 cursor-pointer gap-1 px-2 text-xs"
-                >
-                  <button
-                    type="button"
-                    onClick={() => openSettingsSection("action")}
-                  >
-                    <PauseIcon className="size-3" />
-                    <span className="hidden sm:inline">
-                      {msg.app.guard.pausedBadge}
-                    </span>
-                  </button>
-                </Badge>
-              </HoverCardTrigger>
-              <HoverCardContent side="bottom" align="end" className="flex flex-col gap-2">
-                <div className="font-semibold text-warning-foreground">
-                  {msg.app.guard.pausedTitle}
-                </div>
-                <p className="text-muted-foreground">{guardReason}</p>
-                <div className="flex justify-end pt-1">
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={Boolean(busy.resume)}
-                    onClick={() => void resumeGuard()}
-                  >
-                    {busy.resume && <Spinner data-icon="inline-start" />}
-                    {msg.app.guard.resume}
-                  </Button>
-                </div>
-              </HoverCardContent>
-            </HoverCard>
-          )}
-
           {connected && (
             <div className="hidden sm:block">
               <BudgetPill

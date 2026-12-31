@@ -16,11 +16,21 @@ import (
 var page []byte
 
 type object = map[string]any
+
+// A missing selection means all enabled accounts for manual checks. Reject
+// explicit null so an invalid selection cannot silently expand the request.
+type requestedIDs []string
+
+func (ids *requestedIDs) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return errInput
+	}
+	return json.Unmarshal(data, (*[]string)(ids))
+}
+
 type command struct {
 	Op, ID, Account, Job, Channel string
-	IDs                           []string
-	IsolationKeys                 map[string]string `json:"isolation_keys"`
-	Apply                         bool
+	IDs                           requestedIDs `json:"ids,omitzero"`
 	Test                          Test
 	Question                      *questionSpec
 	Config                        Config
@@ -76,8 +86,8 @@ func (a *App) command(q command) (any, error) {
 		limit := a.cfg.Concurrency
 		a.mu.Unlock()
 		return object{"jobs": jobs, "requests_today": used, "concurrency": limit}, e
-	case "observe":
-		return nil, a.observe(q.Account, q.ID, q.Apply)
+	case "disable":
+		return a.disable(q.IDs)
 	case "run":
 		if q.Test.Mode == "question" || q.Question != nil {
 			probe, err := q.Question.compile()
@@ -86,7 +96,7 @@ func (a *App) command(q command) (any, error) {
 			}
 			q.Test.question = probe
 		}
-		id, e := a.startWithRetries(q.IDs, q.Test, "manual", q.Apply, "", false, nil, q.IsolationKeys)
+		id, e := a.start(q.IDs, q.Test, "manual", "", false)
 		return object{"id": id}, e
 	case "retry":
 		id, e := a.retry(q.ID)
@@ -120,10 +130,10 @@ func (a *App) command(q command) (any, error) {
 		})
 	case "start_plan":
 		var p Plan
-		if one(a.db, "SELECT data FROM plans WHERE id=?", &p, q.ID) != nil {
+		if one(a.db, "SELECT data FROM plans WHERE id=?", &p, q.ID) != nil || p.Retired || p.ID != q.ID {
 			return nil, errInput
 		}
-		id, e := a.start(nil, p.Test, "plan", true, p.ID, false)
+		id, e := a.start(nil, p.Test, "plan", p.ID, false)
 		return object{"id": id}, e
 	case "concurrency":
 		if !between(q.Limit, 1, 32) {
@@ -150,38 +160,13 @@ func (a *App) command(q command) (any, error) {
 		if !q.Config.valid() {
 			return nil, errInput
 		}
-		if q.Config.Action == "auto" && patchURL() == "" {
-			return nil, errors.New("management_not_configured")
-		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if e := save(a.db, "settings", "config", q.Config); e != nil {
 			return nil, e
 		}
-		if policyChanged(a.cfg, q.Config) {
-			a.epoch++
-		}
-		if q.Config.Isolation != a.cfg.Isolation {
-			for _, stop := range a.isolated {
-				stop()
-			}
-		}
 		a.cfg = q.Config
 		return nil, logEvent(a.db, "audit", "", "configuration", q.Config.Action)
-	case "resume":
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		a.epoch++
-		return nil, a.guardLocked("")
-	case "restore":
-		return nil, a.restore(q.ID)
-	case "release":
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if q.ID == "" || a.busy[q.ID] != "" {
-			return nil, errInput
-		}
-		return nil, a.recordOwner(q.ID, Ownership{Route: "manual_override"}, "released", "operator")
 	case "notify":
 		if a.testNotify(a.ctx, q.Channel) != nil {
 			return nil, errors.New("notification_failed")
@@ -200,57 +185,6 @@ func (a *App) command(q command) (any, error) {
 		return nil, a.cleanup(q.From, q.To)
 	}
 	return nil, errInput
-}
-func (a *App) restore(id string) error {
-	if patchURL() == "" {
-		return errors.New("management_not_configured")
-	}
-	list, e := a.roster()
-	if e != nil {
-		return e
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if id == "" {
-		c := a.cfg
-		c.Paused = true
-		if e = save(a.db, "settings", "config", c); e != nil {
-			return e
-		}
-		a.cfg = c
-		a.epoch++
-	}
-	var failed bool
-	count := 0
-	for k, t := range list {
-		if id != "" && id != k {
-			continue
-		}
-		if one(a.db, "SELECT data FROM owners WHERE id=?", &t.Ownership, k) != nil || !owned(t.Ownership) {
-			continue
-		}
-		count++
-		if a.busy[k] != "" {
-			failed = true
-			continue
-		}
-		if _, e = a.change(t, true); e != nil {
-			failed = true
-		}
-	}
-	if id == "" {
-		var left int
-		if a.db.QueryRow(`SELECT count(*) FROM owners WHERE json_extract(data,'$.route') IN ('demoted','recovery_pending') OR json_extract(data,'$.intent')!=''`).Scan(&left) != nil || left > 0 {
-			failed = true
-		}
-	}
-	if failed {
-		return errors.New("restore_incomplete")
-	}
-	if count == 0 && id != "" {
-		return errors.New("not_owned")
-	}
-	return nil
 }
 func (a *App) jobs() ([]Job, error) {
 	// Avoid a JSON scan over the entire history on every progress poll.
@@ -286,7 +220,7 @@ func (a *App) state() (any, error) {
 		return nil, e
 	}
 	a.mu.Lock()
-	cfg, guard, updating := a.cfg, a.guard, a.updating
+	cfg, updating := a.cfg, a.updating
 	a.mu.Unlock()
 	bank := a.current()
 	var models []string
@@ -297,7 +231,7 @@ func (a *App) state() (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	state := object{"requests_today": used, "accounts": accounts, "config": cfg, "guard": guard, "jobs": jobs, "plans": plans, "version": bankVersion(bank), "models": models, "updating": updating, "can_patch": patchURL() != ""}
+	state := object{"requests_today": used, "accounts": accounts, "config": cfg, "jobs": jobs, "plans": plans, "version": bankVersion(bank), "models": models, "updating": updating, "can_patch": patchURL() != ""}
 	for _, table := range []string{"audit", "updates", "notifications"} {
 		items, e := many[Audit](a.db, `SELECT json_object('time',time,'account',account,'event',event,'detail',detail) FROM `+table+` ORDER BY rowid DESC LIMIT 100`)
 		if e != nil {
@@ -329,7 +263,7 @@ func (a *App) history(q command) (any, error) {
 	}
 	if q.Op == "trend" {
 		where += " AND coalesce(json_extract(data,'$.mode'),'') != 'question'"
-		rows, e := many[map[string]int64](a.db, `SELECT json_object('time',time/3600*3600,'total',count(*),'matched',sum(json_extract(data,'$.verdict')='matched' AND json_extract(data,'$.valid')>0),'bad',sum(json_extract(data,'$.verdict') IN ('family_mismatch','model_mismatch','audio_mismatch','version_drift')))`+where+" GROUP BY time/3600 ORDER BY time/3600", args...)
+		rows, e := many[map[string]int64](a.db, `SELECT json_object('time',time/3600*3600,'total',count(*),'matched',sum(json_extract(data,'$.verdict')='matched' AND json_extract(data,'$.valid')>0),'bad',sum(json_extract(data,'$.verdict') IN ('family_mismatch','model_mismatch','audio_mismatch')))`+where+" GROUP BY time/3600 ORDER BY time/3600", args...)
 		return object{"rows": rows}, e
 	}
 	var total int
@@ -353,6 +287,9 @@ func (a *App) detail(id string) (any, error) {
 	if e != nil {
 		return nil, e
 	}
+	if snap.Config.Action == "auto" {
+		snap.Config.Action = "alert"
+	}
 	if snap.RetryFingerprint[r.Account] {
 		snap.Test.Mode = "fingerprint_only"
 	}
@@ -360,6 +297,6 @@ func (a *App) detail(id string) (any, error) {
 		return object{"result": r, "question": snap.Question, "previous": nil, "config": snap.Config, "test": snap.Test, "samples": ss, "candidates": cs}, nil
 	}
 	var prev *Result
-	e = optional(a.db, `SELECT data FROM results WHERE account=? AND json_extract(data,'$.model')=? AND coalesce(json_extract(data,'$.isolated'),0)=? AND rowid < (SELECT rowid FROM results WHERE id=?) AND json_extract(data,'$.verdict') IN ('matched','screened','model_mismatch','family_mismatch','audio_mismatch','version_drift','audio_unsupported') AND json_extract(data,'$.reason')!='outside_audio_baseline' AND (json_extract(data,'$.valid')>0)=? ORDER BY rowid DESC LIMIT 1`, &prev, r.Account, r.Model, r.Isolated, r.ID, r.Valid > 0)
+	e = optional(a.db, `SELECT data FROM results WHERE account=? AND json_extract(data,'$.model')=? AND coalesce(json_extract(data,'$.isolated'),0)=(SELECT coalesce(json_extract(data,'$.isolated'),0) FROM results WHERE id=?) AND rowid < (SELECT rowid FROM results WHERE id=?) AND json_extract(data,'$.verdict') IN ('matched','screened','model_mismatch','family_mismatch','audio_mismatch','version_drift','audio_unsupported') AND json_extract(data,'$.reason')!='outside_audio_baseline' AND (json_extract(data,'$.valid')>0)=? ORDER BY rowid DESC LIMIT 1`, &prev, r.Account, r.Model, r.ID, r.ID, r.Valid > 0)
 	return object{"result": r, "previous": prev, "config": snap.Config, "test": snap.Test, "samples": ss, "candidates": cs}, e
 }

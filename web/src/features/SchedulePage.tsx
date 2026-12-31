@@ -20,9 +20,12 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Switch } from "@/components/ui/switch"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { CollapsibleCard } from "@/components/sentinel/CollapsibleCard"
-import { GuardBanner } from "@/components/sentinel/GuardBanner"
 import { JobsPanel } from "@/components/sentinel/JobsPanel"
 import { ToneBadge } from "@/components/sentinel/StatusBadge"
 import { useSentinel } from "@/context/sentinel-context"
@@ -75,7 +78,6 @@ export function SchedulePage() {
         </Button>
       </div>
 
-      <GuardBanner />
       <JobsPanel />
 
       {hasPlans && (
@@ -92,7 +94,6 @@ export function SchedulePage() {
                     })
                   : msg.schedule.neverRun
 
-            const isolationBlocked = plan.scope !== "enabled" && config.isolation !== "all"
             const preset = testPreset(plan.test)
             const modeLabel =
               preset === "quick"
@@ -126,7 +127,9 @@ export function SchedulePage() {
                   <CardAction>
                     <Switch
                       checked={plan.enabled}
-                      disabled={Boolean(busy[`plan-toggle:${plan.id}`])}
+                      disabled={
+                        plan.retired || Boolean(busy[`plan-toggle:${plan.id}`])
+                      }
                       aria-label={plan.name || msg.schedule.unnamed}
                       onCheckedChange={() => void togglePlan(plan.id)}
                     />
@@ -138,14 +141,16 @@ export function SchedulePage() {
                     <ClockIcon />
                     {planTimingText(lang, plan)}
                   </Badge>
-                  <Badge variant="neutral">{planScopeText(lang, plan)}</Badge>
+                  {!plan.retired && (
+                    <Badge variant="neutral">{planScopeText(lang, plan)}</Badge>
+                  )}
                   <Badge variant={toneOf("mode", plan.test.mode)}>
                     {modeLabel}
                   </Badge>
                   <Badge variant="neutral" className="font-mono">
                     {plan.test.model || "—"}
                   </Badge>
-                  {plan.check_new_accounts && (
+                  {!plan.retired && plan.check_new_accounts && (
                     <Badge variant="success">{msg.schedule.newAccounts}</Badge>
                   )}
 
@@ -194,9 +199,11 @@ export function SchedulePage() {
                       className="font-mono"
                     />
                   )}
-                  {isolationBlocked && (
+                  {plan.retired && (
                     <Alert variant="warning">
-                      <AlertDescription>{msg.schedule.isolationOff}</AlertDescription>
+                      <AlertDescription>
+                        {msg.schedule.retired}
+                      </AlertDescription>
                     </Alert>
                   )}
                 </CardContent>
@@ -206,26 +213,27 @@ export function SchedulePage() {
                     {statusText}
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={
-                        (isolationBlocked && plan.scope === "disabled") ||
-                        Boolean(busy[`plan-start:${plan.id}`])
-                      }
-                      onClick={() => void startPlan(plan.id)}
-                    >
-                      <PlayIcon data-icon="inline-start" />
-                      {msg.app.actions.runNow}
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      onClick={() => openPlanEditor(plan.id)}
-                    >
-                      <PencilIcon data-icon="inline-start" />
-                      {msg.app.actions.edit}
-                    </Button>
+                    {!plan.retired && (
+                      <>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={Boolean(busy[`plan-start:${plan.id}`])}
+                          onClick={() => void startPlan(plan.id)}
+                        >
+                          <PlayIcon data-icon="inline-start" />
+                          {msg.app.actions.runNow}
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => openPlanEditor(plan.id)}
+                        >
+                          <PencilIcon data-icon="inline-start" />
+                          {msg.app.actions.edit}
+                        </Button>
+                      </>
+                    )}
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <Button
@@ -271,7 +279,10 @@ export function SchedulePage() {
                     <strong className="text-[13px] font-semibold">
                       {tpl.title}
                     </strong>
-                    <Badge variant="info" className="h-4.5 px-1.5 font-mono text-[10.5px]">
+                    <Badge
+                      variant="info"
+                      className="h-4.5 px-1.5 font-mono text-[10.5px]"
+                    >
                       {tpl.tag}
                     </Badge>
                   </div>
