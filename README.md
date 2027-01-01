@@ -8,9 +8,9 @@
 
 ## 快速开始
 
-[下载 0.6.3 及校验和](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/tag/0.6.3) · [构建状态](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
+[下载 0.6.4 及校验和](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/tag/0.6.4) · [构建状态](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
 
-1. 选择 `cpa-codex-sentinel_0.6.3_linux_amd64.zip` 或 `cpa-codex-sentinel_0.6.3_linux_arm64.zip`，用 `checksums.txt` 校验。把 ZIP 根目录的 `cpa-codex-sentinel.so` 解压到可信的 CPA 插件目录，保留原文件名，勿放入认证目录。
+1. 选择 `cpa-codex-sentinel_0.6.4_linux_amd64.zip` 或 `cpa-codex-sentinel_0.6.4_linux_arm64.zip`，用 `checksums.txt` 校验。把 ZIP 根目录的 `cpa-codex-sentinel.so` 解压到可信的 CPA 插件目录，保留原文件名，勿放入认证目录。
 2. 合并以下配置，保留现有管理鉴权、插件和路由设置。
 
 ```yaml
@@ -32,10 +32,13 @@ plugins:
 
 | 模式 | 行为 |
 |---|---|
-| `adaptive`（默认） | 对音频支持列表中的模型先测随机蜂鸣。初筛通过通常结束，默认每通过 12 次做一次指纹复核（`period=0` 关闭周期复核）。音频不匹配、不支持或不在列表时转做指纹。 |
+| `standard` | 先测音频，听辨不符、无法判断或不支持时再做指纹复核。 |
+| `adaptive`（默认） | 标准模式的基础上，默认每通过 12 次音频初筛再做一次指纹复核（`period=0` 关闭周期复核）。 |
 | `audio_only` | 只测音频，分别记录听辨结果、能力限制或请求错误。 |
 | `fingerprint_only` | 每轮 3 个数字挑战，可设 1–12 轮。 |
 | `full` | 同时保留音频和指纹证据。全面预设为 1 次音频和 3 轮指纹。 |
+
+音频初筛让模型听写用英语逐个读出的 4 位随机数字。答满 4 位、至少 3 位位置正确就通过；多次检测按过半数判定。无法解析的回答不当作“未听到”，也不单独触发异常告警。详见[判定规则](docs/configuration.md#音频初筛)。
 
 预算允许时，每个账号每次检测最多补采 1 个无效数字样本。每轮独立评分，所有轮次都须完整、首选一致并达到门槛。`threshold` 默认 0.8，`min_samples` 默认 3。**相对概率只描述[参考库](docs/fingerprint.md)内的匹配程度，不能证明真实模型身份或降智。**
 
@@ -64,10 +67,10 @@ make tools
 export PATH="$HOME/.local/bin:$PATH"
 make web-install && make web
 go test ./... && go test -race ./... && go vet ./...
-make dist VERSION=0.6.3
+make dist VERSION=0.6.4
 (cd dist && sha256sum -c checksums.txt)
 ```
 
-本次发布标签为 `0.6.3`，不加 `v` 前缀。发布物为 Linux amd64、arm64 两份 ZIP 和 `checksums.txt`，不自动提交插件商店。
+本次发布标签为 `0.6.4`，不加 `v` 前缀。发布物为 Linux amd64、arm64 两份 ZIP 和 `checksums.txt`，不自动提交插件商店。
 
 [架构](docs/architecture.md) · [ABI](docs/abi.md) · [兼容性](docs/compatibility.md) · [许可证与来源](docs/third-party.md)

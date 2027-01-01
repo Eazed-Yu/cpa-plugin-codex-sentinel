@@ -184,11 +184,9 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 			r.Verdict = "audio_unsupported"
 			r.Reason = "outside_audio_baseline"
 		} else {
-			r.Audio = "correct"
 			for slot := range opt.AudioCount {
-				challenge := tones()
-				var audioError string
-				var audioOutcomeValue string
+				challenge := audioChallenge()
+				var last Sample
 				for attempt := 1; ; attempt++ {
 					attemptNumber := 0
 					if j.Source == "manual" {
@@ -206,45 +204,33 @@ func (a *App) inspect(ctx context.Context, t target, j Job, snap Snapshot, bank 
 						break
 					}
 					r.add(s, called)
+					last = s
 					if s.Error == "" {
 						if attempt > 1 {
 							r.clearSampleFailure()
 						}
-						audioOutcomeValue = s.Outcome
-						audioError = ""
 						break
 					}
-					audioError = s.Error
 					if retryUsed || !canRetryManual(j, s) {
 						break
 					}
 					retryUsed = true
 				}
-				if audioError != "" {
+				if last.Error != "" {
 					r.Audio = "error"
-					if opt.Mode == "full" && audioError != "routing_mismatch" && audioError != "config_changed" && audioError != "budget" && ctx.Err() == nil {
-						audioFailure = audioError
+					if opt.Mode == "full" && last.Error != "routing_mismatch" && last.Error != "config_changed" && last.Error != "budget" && ctx.Err() == nil {
+						audioFailure = last.Error
 						break
 					}
 					return
 				}
-				if audioOutcomeValue != "correct" {
-					r.Audio = audioOutcomeValue
-				}
-				if audioOutcomeValue == "unsupported" {
+				if last.Outcome == "unsupported" {
 					break
 				}
 			}
-			r.Reason = "audio_" + r.Audio
-			switch r.Audio {
-			case "correct":
-				r.Verdict = "screened"
-			case "unsupported":
-				r.Verdict = "audio_unsupported"
-			case "unknown":
-				r.Verdict = "inconclusive"
-			default:
-				r.Verdict = "audio_mismatch"
+			if audioFailure == "" {
+				r.Audio, r.Verdict = audioVerdict(r.samples)
+				r.Reason = "audio_" + r.Audio
 			}
 		}
 	}

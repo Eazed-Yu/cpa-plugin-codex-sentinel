@@ -16,22 +16,86 @@ import (
 	"time"
 )
 
-func TestAudio(t *testing.T) {
-	want := "LSLLSLS"
-	for _, tc := range []struct{ answer, state string }{{"l s l l s l s", "correct"}, {"SLSS", "partial"}, {"NO_AUDIO", "unheard"}, {"", "unknown"}, {"Sorry", "unheard"}} {
-		if got, _ := audioOutcome(want, tc.answer); got != tc.state {
-			t.Fatal(tc, got)
+func TestAudioTranscription(t *testing.T) {
+	const want = "0772"
+	for _, tc := range []struct{ answer, outcome, stored string }{
+		{"答案是：**０，７ ７-２**。", "correct", want},
+		{"Zero seven seven two", "correct", want},
+		{"零七七二", "correct", want},
+		{"0773", "near", "0773"},
+		{"0727", "partial", "0727"},
+		{"`no_audio`", "unheard", "NO_AUDIO"},
+		{"", "unknown", ""},
+		{"772", "unknown", ""},
+		{"0772 or 1772", "unknown", ""},
+		{"NO_AUDIO 0772", "unknown", ""},
+		{"Sorry, 0772 is a guess", "unknown", ""},
+	} {
+		if outcome, stored := audioOutcome(want, tc.answer); outcome != tc.outcome || stored != tc.stored {
+			t.Errorf("%q: outcome=%s stored=%q", tc.answer, outcome, stored)
 		}
-	}
-	seq := tones()
-	raw, err := base64.StdEncoding.DecodeString(wav(seq))
-	if err != nil || !strings.Contains(seq, "L") || !strings.Contains(seq, "S") || !bytes.Equal(raw[:4], []byte("RIFF")) || int(binary.LittleEndian.Uint32(raw[40:])) != len(raw)-44 {
-		t.Fatal("invalid WAV")
 	}
 	if classify(errors.New("Audio input is not supported by this model")) != "unsupported" {
 		t.Fatal("unsupported")
 	}
 }
+
+func TestAudioVerdict(t *testing.T) {
+	for _, tc := range []struct{ outcomes, audio, verdict string }{
+		{"near", "correct", "screened"},
+		{"error correct", "correct", "screened"},
+		{"correct near partial", "correct", "screened"},
+		{"correct unheard", "unknown", "inconclusive"},
+		{"partial unknown", "unknown", "inconclusive"},
+		{"unheard", "unheard", "audio_mismatch"},
+		{"correct partial unheard", "partial", "audio_mismatch"},
+		{"correct correct unsupported", "unsupported", "audio_unsupported"},
+	} {
+		var samples []Sample
+		for _, outcome := range strings.Fields(tc.outcomes) {
+			s := Sample{Kind: "audio", Outcome: outcome}
+			if outcome == "error" {
+				s.Error = "timeout" // failed attempt preceding a successful retry
+			}
+			samples = append(samples, s)
+		}
+		audio, verdict := audioVerdict(samples)
+		if audio != tc.audio || verdict != tc.verdict {
+			t.Errorf("%s: audio=%s verdict=%s", tc.outcomes, audio, verdict)
+		}
+	}
+}
+
+func TestAudioChallengeEncoding(t *testing.T) {
+	const challenge = "0992"
+	var body struct {
+		Input []struct{ Content []map[string]string }
+	}
+	if err := json.Unmarshal(diagnosticBody(Sample{Kind: "audio", Challenge: challenge}), &body); err != nil {
+		t.Fatal(err)
+	}
+	parts := body.Input[0].Content
+	if len(parts) != 2 || parts[0]["text"] != audioPrompt || strings.Contains(parts[0]["text"], challenge) || parts[1]["type"] != "input_audio" {
+		t.Fatal("answer must be sent only as audio")
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(parts[1]["audio_url"], "data:audio/wav;base64,"))
+	const clip = 16000 * 2
+	le := binary.LittleEndian
+	if err != nil || len(raw) != 44+4*clip || string(raw[:4]) != "RIFF" || le.Uint32(raw[24:]) != 16000 || le.Uint32(raw[40:]) != 4*clip {
+		t.Fatal("invalid WAV")
+	}
+	if len(digitPCM) != 10*clip {
+		t.Fatal("incomplete speech asset")
+	}
+	for i, d := range challenge {
+		start := int(d-'0') * clip
+		data := raw[44+i*clip : 44+(i+1)*clip]
+		if !bytes.Equal(data, digitPCM[start:start+clip]) || len(bytes.Trim(data, "\x00")) == 0 {
+			t.Errorf("wrong or silent clip for digit %c at position %d", d, i)
+		}
+	}
+}
+
 func TestStrategiesAndAlias(t *testing.T) {
 	c := defaults()
 	for _, tc := range []struct {

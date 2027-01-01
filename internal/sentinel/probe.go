@@ -1,72 +1,13 @@
 package sentinel
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/binary"
 	"errors"
-	"math"
-	"math/rand/v2"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
-
-const audioPrompt = "不使用工具。音频里有一串蜂鸣声。按顺序用 L 表示长音、S 表示短音，只输出字母序列。如果未收到音频，只输出 NO_AUDIO。"
-
-func tones() string {
-	seq := []byte("LS")
-	for len(seq) < 7 {
-		seq = append(seq, "LS"[rand.IntN(2)])
-	}
-	rand.Shuffle(len(seq), func(i, j int) { seq[i], seq[j] = seq[j], seq[i] })
-	return string(seq)
-}
-func wav(seq string) string {
-	const rate = 8000
-	pcm := make([]int16, 1200, rate*6)
-	for _, tone := range seq {
-		n := rate * 16 / 100
-		if tone == 'L' {
-			n = rate / 2
-		}
-		for i := range n {
-			fade := float64(min(64, i, n-i)) / 64
-			pcm = append(pcm, int16(fade*21000*math.Sin(2*math.Pi*660*float64(i)/rate)))
-		}
-		pcm = append(pcm, make([]int16, rate/5)...)
-	}
-	buf := new(bytes.Buffer)
-	le := binary.LittleEndian
-	size := uint32(2 * len(pcm))
-	buf.WriteString("RIFF")
-	binary.Write(buf, le, size+36)
-	buf.WriteString("WAVEfmt ")
-	binary.Write(buf, le, []uint32{16, 65537, rate, rate * 2, 16<<16 | 2})
-	buf.WriteString("data")
-	binary.Write(buf, le, size)
-	binary.Write(buf, le, pcm)
-	return base64.StdEncoding.EncodeToString(buf.Bytes())
-}
-func audioOutcome(want, answer string) (string, string) {
-	x := strings.ToUpper(strings.TrimSpace(answer))
-	if x == "NO_AUDIO" {
-		return "unheard", x
-	}
-	if x == "" {
-		return "unknown", ""
-	}
-	x = strings.NewReplacer(" ", "", "-", "", ",", "", "\n", "", "，", "").Replace(x)
-	if x == want {
-		return "correct", x
-	}
-	if len(x) >= 2 && len(x) <= 32 && strings.Trim(x, "LS") == "" {
-		return "partial", x
-	}
-	return "unheard", ""
-}
 
 var statusPattern = regexp.MustCompile(`(?:^|\b(?:http|status(?: code)?)[:= ]+)([45]\d\d)\b`)
 

@@ -38,7 +38,7 @@ Job = {id,source,mode,status,total,done,started,finished,plan_id,failed,skipped,
 
 **Omitting `ids` selects all eligible enabled accounts.** Explicit `ids:[]` and `ids:null` are rejected. A selection with no eligible accounts never expands to the roster. Disabled accounts are skipped in manual jobs, plans and retries. `skip_cooling=true` also filters cooling accounts.
 
-- `Test` uses `adaptive`, `full`, `audio_only` or `fingerprint_only`. Send both model names, `audio_count` (1–10) and `rounds` (1–12). `model` is the fingerprint target. Each round needs three valid answers. One extra call per account can replace an invalid sample if the budget allows.
+- `Test` uses `standard`, `adaptive`, `full`, `audio_only` or `fingerprint_only`. Send both model names, `audio_count` (1–10) and `rounds` (1–12). `model` is the fingerprint target. Each round needs three valid answers. One extra call per account can replace an invalid sample if the budget allows.
 - `{op:'cancel',id:jobID}` requests cancellation. `{op:'retry',id:jobID}` returns the new job ID for unfinished or failed accounts still eligible. Retries that reached fingerprinting repeat that stage unless audio itself failed.
 - For manual Q&A, send `test:{mode:'question',model:string}` and a top-level `question:{name,prompt,match,pattern,ignore_case}`. `match` is `contains`, `exact` or `regex` (Go RE2). `{op:'validate_question',question:...}` validates without calling a model. Q&A supports neither plans nor retries. `rule_match` and `rule_miss` are saved in history and do not affect alerts, screening counts or trends.
 
@@ -109,5 +109,7 @@ Sample = {kind,model,actual,language,challenge,answer,outcome,ttfb,elapsed,token
           slot?,attempt?,expected_count?,numbers?,received_bytes?,progress_ms?,last_event?,
           stream_error?,match_range?}
 ```
+
+For audio, `samples[].challenge` is a four-digit string (preserve leading zeros). `answer` stores only the normalized digits, `NO_AUDIO` or an empty string. Sample outcomes `correct` (exact) and `near` (one position off) pass. `partial` (two or more positions off) and `unheard` count against the screen. `unknown` counts toward the total but neither side. A strict majority determines the aggregate `audio` result; no majority gives `unknown`. Explicit `unsupported` stops sampling. Historical tone sequences remain unchanged.
 
 `actual` is reported by the upstream. `screened` indicates audio success without a fingerprint. `partial` marks incomplete evidence. `top` is the leading candidate from the least confident scored round. `ttfb` and `elapsed` use milliseconds. Fingerprinting can stop with `fingerprint_stalled` after 30 seconds without a first number or 15 seconds without growth. After reaching the target, a missing terminal event after 30 seconds can yield a ranked sample with `stream_error=fingerprint_overrun`. See [configuration](configuration.md) for evidence limits.

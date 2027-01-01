@@ -15,4 +15,6 @@ Codex Sentinel 自有代码采用 MIT。下列许可各自有效，不能把第�
 | Zig 0.14.1 | 只在构建机作交叉编译工具；未在发布包内分发编译器 | MIT 及随附工具链各自许可 |
 | React 19 / Radix UI / Tailwind CSS / Lucide / Sonner / shadcn/ui | 管理台前端（`web/` 构建期打包为内联单文件 `internal/sentinel/index.html`，无外部请求） | MIT / ISC，见 `internal/sentinel/licenses/Frontend.txt` |
 
+`internal/sentinel/digits.pcm` 仅包含离线合成的英语数字 zero 至 nine，逐段归一化响度并补静音至 1 秒（16 kHz、单声道、16 位小端 PCM）。使用 FFmpeg 6.1.1 的 `flite` 滤镜与 [CMU Flite](https://github.com/festvox/flite) 2.2 的 `slt` 语音生成。需要更新素材时可在仓库根目录执行 `node scripts/make-audio.mjs`。常规构建和运行不调用或分发 FFmpeg、Flite 引擎及语音模型。
+
 全文：`internal/sentinel/licenses/`、`internal/fingerprint/data/LICENSE*` 和根目录 LICENSE。新版本替换参考数据前须重新核对许可和来源。

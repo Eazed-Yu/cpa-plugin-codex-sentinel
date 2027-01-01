@@ -8,9 +8,9 @@ A native Linux plugin for **CLIProxyAPI v8.1.40**. Open **Codex 智能巡检** i
 
 ## Install
 
-[Download 0.6.3 and checksums](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/tag/0.6.3) · [Build status](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
+[Download 0.6.4 and checksums](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/releases/tag/0.6.4) · [Build status](https://github.com/Eazed-Yu/cpa-plugin-codex-sentinel/actions)
 
-Verify `cpa-codex-sentinel_0.6.3_linux_amd64.zip` or `cpa-codex-sentinel_0.6.3_linux_arm64.zip` against `checksums.txt`. Extract `cpa-codex-sentinel.so` into a trusted plugin directory separate from your credentials. Merge the following into CPA's configuration, preserving management authentication, existing plugins and routing.
+Verify `cpa-codex-sentinel_0.6.4_linux_amd64.zip` or `cpa-codex-sentinel_0.6.4_linux_arm64.zip` against `checksums.txt`. Extract `cpa-codex-sentinel.so` into a trusted plugin directory separate from your credentials. Merge the following into CPA's configuration, preserving management authentication, existing plugins and routing.
 
 ```yaml
 config-version: 8
@@ -30,10 +30,13 @@ Set `CODEX_SENTINEL_DIR=/var/lib/codex-sentinel` in the CPA process environment,
 
 | Mode | Behavior |
 |---|---|
-| `adaptive` (default) | Screen with audio when the model is listed. Use fingerprints for mismatched, unsupported or inapplicable audio and on every 12th successful screen. Set `period=0` to disable the periodic check. |
-| `audio_only` | Check the order of randomized long and short tones. |
+| `standard` | Screen with audio, then fingerprint if the screen is inconclusive, mismatched or unsupported. |
+| `adaptive` (default) | As above, plus a fingerprint check on every 12th successful screen. Set `period=0` to disable the periodic check. |
+| `audio_only` | Screen with audio without fingerprint checks. |
 | `fingerprint_only` | Run 1–12 rounds of three numeric challenges each. |
 | `full` | Collect audio and fingerprint evidence. The Full preset uses one audio call and three rounds. |
+
+Audio screening asks the model to transcribe four random digits spoken in English. A complete answer passes if at least three digits are in the correct positions. Multiple samples require a strict majority. Unparseable replies do not count as missing audio or trigger an alert on their own.
 
 Open completed results while the remaining accounts run. One invalid sample per account can be replaced if the budget allows. All rounds must be complete and agree on the leading candidate. The default `threshold` is 0.8 and `min_samples` is 3. **Relative probabilities describe the candidates in the [reference bank](docs/fingerprint.md) only. They cannot establish a model's identity or prove degradation.**
 
@@ -62,10 +65,10 @@ make tools
 export PATH="$HOME/.local/bin:$PATH"
 make web-install && make web
 go test ./... && go test -race ./... && go vet ./...
-make dist VERSION=0.6.3
+make dist VERSION=0.6.4
 (cd dist && sha256sum -c checksums.txt)
 ```
 
-The release tag is `0.6.3` without a `v` prefix. Release assets include Linux amd64 and arm64 ZIPs plus `checksums.txt`. Publishing does not automatically submit the plugin to the store.
+The release tag is `0.6.4` without a `v` prefix. Release assets include Linux amd64 and arm64 ZIPs plus `checksums.txt`. Publishing does not automatically submit the plugin to the store.
 
 [Architecture](docs/architecture.md) · [ABI](docs/abi.md) · [Compatibility](docs/compatibility.md) · [Third-party notices](docs/third-party.md)

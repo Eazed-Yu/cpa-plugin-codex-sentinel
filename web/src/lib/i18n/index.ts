@@ -116,6 +116,7 @@ const TONE_MAP: Record<LabelKind, Record<string, BadgeTone>> = {
   },
   audio: {
     correct: "success",
+    near: "info",
     partial: "warning",
     unsupported: "neutral",
     unheard: "danger",

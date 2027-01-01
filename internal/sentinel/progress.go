@@ -77,8 +77,8 @@ func (t *tracker) publish(r evidence, stage string, current *Sample) {
 		s := metrics(*current)
 		s.Outcome = "running"
 		p.Samples = append(p.Samples, s)
-		// The audio loop seeds its accumulator with "correct".
-		if s.Kind == "audio" && len(r.samples) == 0 {
+		// Don't report a pass before all audio slots have been scored.
+		if s.Kind == "audio" {
 			p.Audio = ""
 		}
 	}
